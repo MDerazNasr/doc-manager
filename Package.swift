@@ -1,0 +1,22 @@
+// swift-tools-version: 6.2
+
+import PackageDescription
+
+let package = Package(
+    name: "Marginalia",
+    platforms: [
+        .macOS(.v15)
+    ],
+    products: [
+        .executable(
+            name: "Marginalia",
+            targets: ["Marginalia"]
+        )
+    ],
+    targets: [
+        .executableTarget(
+            name: "Marginalia",
+            path: "Sources/DocManager"
+        )
+    ]
+)
