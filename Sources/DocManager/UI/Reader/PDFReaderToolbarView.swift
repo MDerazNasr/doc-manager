@@ -27,7 +27,7 @@ struct PDFReaderToolbarView: View {
     private func toolbarContent(compact: Bool, searchWidth: CGFloat) -> some View {
         HStack(spacing: AppSpacing.medium) {
             HStack(spacing: AppSpacing.small) {
-                readerButton("chevron.left", compact ? nil : "Previous", "Previous page") {
+                readerButton("chevron.left", nil, "Previous page") {
                     appState.sendPDFReaderCommand(.previousPage)
                 }
 
@@ -37,7 +37,7 @@ struct PDFReaderToolbarView: View {
                     .lineLimit(1)
                     .frame(minWidth: compact ? 72 : 92)
 
-                readerButton("chevron.right", compact ? nil : "Next", "Next page") {
+                readerButton("chevron.right", nil, "Next page") {
                     appState.sendPDFReaderCommand(.nextPage)
                 }
             }
@@ -46,7 +46,7 @@ struct PDFReaderToolbarView: View {
                 .frame(width: 1, height: 24)
 
             HStack(spacing: AppSpacing.small) {
-                readerButton("minus.magnifyingglass", compact ? nil : "Out", "Zoom out") {
+                readerButton("minus.magnifyingglass", nil, "Zoom out") {
                     appState.sendPDFReaderCommand(.zoomOut)
                 }
 
@@ -55,18 +55,8 @@ struct PDFReaderToolbarView: View {
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 42)
 
-                readerButton("plus.magnifyingglass", compact ? nil : "In", "Zoom in") {
+                readerButton("plus.magnifyingglass", nil, "Zoom in") {
                     appState.sendPDFReaderCommand(.zoomIn)
-                }
-
-                if !compact {
-                    AdaptiveToolbarButton(title: "Fit", symbolName: "arrow.left.and.right.text.vertical", helpText: "Fit width") {
-                        appState.sendPDFReaderCommand(.fitWidth)
-                    }
-                } else {
-                    IconControlButton(symbolName: "arrow.left.and.right.text.vertical", helpText: "Fit width") {
-                        appState.sendPDFReaderCommand(.fitWidth)
-                    }
                 }
             }
 
@@ -97,26 +87,28 @@ struct PDFReaderToolbarView: View {
 
             Spacer(minLength: 0)
 
-            HStack(spacing: AppSpacing.small) {
-                AdaptiveToolbarButton(title: "Ask Doc", symbolName: "message", helpText: "Open document chat") {
-                    guard let selectedKnowledgeObject else {
-                        return
+            if appState.expandedSelectionWorkItemID == nil {
+                HStack(spacing: AppSpacing.small) {
+                    AdaptiveToolbarButton(title: "Ask Doc", symbolName: "message", helpText: "Open document chat") {
+                        guard let selectedKnowledgeObject else {
+                            return
+                        }
+
+                        DocumentChatCoordinator.openTab(
+                            for: selectedKnowledgeObject,
+                            modelContext: modelContext,
+                            appState: appState
+                        )
                     }
+                    .disabled(selectedKnowledgeObject == nil)
 
-                    DocumentChatCoordinator.openTab(
-                        for: selectedKnowledgeObject,
-                        modelContext: modelContext,
-                        appState: appState
-                    )
-                }
-                .disabled(selectedKnowledgeObject == nil)
-
-                AdaptiveToolbarButton(
-                    title: appState.readerDetailVisible ? "Focus Doc" : "Show Tabs",
-                    symbolName: appState.readerDetailVisible ? "arrow.right.to.line.compact" : "sidebar.trailing",
-                    helpText: "Toggle detail pane"
-                ) {
-                    appState.toggleReaderDetailPane()
+                    AdaptiveToolbarButton(
+                        title: appState.readerDetailVisible ? "Focus Doc" : "Show Tabs",
+                        symbolName: appState.readerDetailVisible ? "arrow.right.to.line.compact" : "sidebar.trailing",
+                        helpText: "Toggle detail pane"
+                    ) {
+                        appState.toggleReaderDetailPane()
+                    }
                 }
             }
         }

@@ -5,216 +5,260 @@ struct DocumentNoteEditorView: View {
     let note: ResearchNote
     let save: (ResearchNote, Bool) -> Void
     let navigate: (String) -> Void
+    let presentation: DocumentNoteEditorPresentation
 
-    @State private var activeSectionID: UUID?
+    @State private var document: NSAttributedString
+    @State private var editorFocused = false
     @State private var formatCommand: DocumentNoteRichTextCommand?
     @State private var formatCommandSerial = 0
-    @State private var sections: [DocumentNoteSectionModel]
+    @State private var selectedStyle: DocumentNoteTextStyle = .body
+    @State private var selectedFontFamily: DocumentNoteFontFamily = .system
+    @State private var selectedFontSize: CGFloat = 15
 
     init(
         note: ResearchNote,
         save: @escaping (ResearchNote, Bool) -> Void,
-        navigate: @escaping (String) -> Void
+        navigate: @escaping (String) -> Void,
+        presentation: DocumentNoteEditorPresentation = .pane
     ) {
         self.note = note
         self.save = save
         self.navigate = navigate
-        _sections = State(initialValue: DocumentNoteStorage.sections(from: note))
+        self.presentation = presentation
+        _document = State(initialValue: DocumentNoteStorage.attributedDocument(from: note))
     }
 
     var body: some View {
-        if sections.isEmpty {
-            Text("Add a selection to start the document note.")
-                .font(AppText.caption)
-                .foregroundStyle(.secondary)
-        } else {
-            VStack(alignment: .leading, spacing: AppSpacing.medium) {
-                HStack(spacing: AppSpacing.xsmall) {
-                    formatButton("B", help: "Bold", command: .bold)
-                    formatButton("I", help: "Italic", command: .italic)
-                    formatButton("U", help: "Underline", command: .underline)
-                    Spacer()
-                }
-                .font(AppText.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: AppSpacing.medium) {
+            toolbar
 
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: AppSpacing.medium) {
-                        ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
-                            DocumentNoteEditorSectionView(
-                                number: index + 1,
-                                section: section,
-                                canMoveUp: index > 0,
-                                canMoveDown: index < sections.count - 1,
-                                noteText: Binding(
-                                    get: { section.body },
-                                    set: { newBody in
-                                        updateSectionBody(at: index, body: newBody)
-                                    }
-                                ),
-                                activeSectionID: $activeSectionID,
-                                command: activeSectionID == section.id ? formatCommand : nil,
-                                commandSerial: activeSectionID == section.id ? formatCommandSerial : 0,
-                                navigate: navigate,
-                                moveUp: {
-                                    moveSection(from: index, to: index - 1)
-                                },
-                                moveDown: {
-                                    moveSection(from: index, to: index + 1)
-                                }
-                            )
-                        }
+            ScrollView {
+                editorBody
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .onChange(of: note.richTextData) { _, _ in
+            syncDocumentIfNeeded()
+        }
+        .onChange(of: note.markdown) { _, _ in
+            syncDocumentIfNeeded()
+        }
+        .onChange(of: document) { _, _ in
+            persistDocument()
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: AppSpacing.small) {
+            Menu {
+                ForEach(DocumentNoteTextStyle.allCases) { style in
+                    Button(style.title) {
+                        selectedStyle = style
+                        send(.textStyle(style))
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } label: {
+                toolbarLabel(selectedStyle.title, systemImage: "textformat.size")
             }
-            .onChange(of: note.richTextData) { _, _ in
-                syncSectionsIfNeeded()
+            .menuStyle(.borderlessButton)
+            .help("Text style")
+
+            Menu {
+                ForEach(DocumentNoteFontFamily.allCases) { family in
+                    Button(family.title) {
+                        selectedFontFamily = family
+                        send(.fontFamily(family))
+                    }
+                }
+            } label: {
+                toolbarLabel(selectedFontFamily.title, systemImage: "textformat")
             }
-            .onChange(of: note.markdown) { _, _ in
-                syncSectionsIfNeeded()
+            .menuStyle(.borderlessButton)
+            .help("Font family")
+
+            Menu {
+                ForEach(DocumentNoteTextStyle.availableSizes, id: \.self) { size in
+                    Button("\(Int(size))") {
+                        selectedFontSize = size
+                        send(.fontSize(size))
+                    }
+                }
+            } label: {
+                toolbarLabel("\(Int(selectedFontSize))", systemImage: "ruler")
             }
+            .menuStyle(.borderlessButton)
+            .help("Font size")
+
+            formatButton("B", help: "Bold", command: .bold)
+            formatButton("I", help: "Italic", command: .italic)
+            formatButton("U", help: "Underline", command: .underline)
+            Spacer()
         }
+        .font(AppText.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
     }
 
-    private func updateSectionBody(at index: Int, body: NSAttributedString) {
-        guard sections.indices.contains(index) else {
-            return
+    @ViewBuilder
+    private var editorBody: some View {
+        switch presentation {
+        case .pane:
+            DocumentNoteRichTextView(
+                text: $document,
+                isFocused: $editorFocused,
+                command: formatCommand,
+                commandSerial: formatCommandSerial,
+                navigate: navigate
+            )
+            .frame(minHeight: 420)
+            .padding(AppSpacing.small)
+            .background(AppColor.readerBackground)
+            .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
+
+        case .page:
+            ZStack {
+                AppColor.appBackground
+
+                HStack {
+                    Spacer(minLength: AppSpacing.xlarge)
+
+                    DocumentNoteRichTextView(
+                        text: $document,
+                        isFocused: $editorFocused,
+                        command: formatCommand,
+                        commandSerial: formatCommandSerial,
+                        navigate: navigate
+                    )
+                    .frame(maxWidth: 820, minHeight: 960, alignment: .topLeading)
+                    .padding(.horizontal, 72)
+                    .padding(.vertical, 80)
+                    .background(AppColor.readerBackground)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AppRadius.large)
+                            .stroke(AppColor.borderMuted, lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.08), radius: 18, y: 8)
+                    .padding(.vertical, AppSpacing.xlarge)
+
+                    Spacer(minLength: AppSpacing.xlarge)
+                }
+            }
         }
-
-        sections[index].body = body
-        persistSections()
-    }
-
-    private func moveSection(from sourceIndex: Int, to destinationIndex: Int) {
-        guard sections.indices.contains(sourceIndex),
-              sections.indices.contains(destinationIndex) else {
-            return
-        }
-
-        sections.swapAt(sourceIndex, destinationIndex)
-        persistSections()
     }
 
     private func formatButton(_ title: String, help: String, command: DocumentNoteRichTextCommand) -> some View {
         Button {
-            formatCommand = command
-            formatCommandSerial += 1
+            send(command)
         } label: {
             Text(title)
-                .frame(width: 24, height: 24)
-                .background(AppColor.rowHover)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .font(AppText.caption.weight(.semibold))
+                .frame(width: 28, height: 28)
+                .appPill()
         }
         .buttonStyle(.plain)
-        .disabled(activeSectionID == nil)
+        .disabled(!editorFocused)
         .help(help)
     }
 
-    private func persistSections() {
-        DocumentNoteStorage.persist(sections: sections, to: note)
+    private func toolbarLabel(_ text: String, systemImage: String) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(AppText.caption)
+            .padding(.horizontal, AppSpacing.small)
+            .padding(.vertical, 6)
+            .appPill()
+    }
+
+    private func send(_ command: DocumentNoteRichTextCommand) {
+        formatCommand = command
+        formatCommandSerial += 1
+    }
+
+    private func persistDocument() {
+        DocumentNoteStorage.persist(document: document, to: note)
         note.updatedAt = .now
         save(note, false)
     }
 
-    private func syncSectionsIfNeeded() {
-        let expectedData = DocumentNoteStorage.serializedData(from: sections)
-        if note.richTextData == expectedData,
-           note.markdown == DocumentNoteStorage.previewMarkdown(from: sections) {
+    private func syncDocumentIfNeeded() {
+        let expectedData = DocumentNoteStorage.serializedData(from: document)
+        let expectedMarkdown = DocumentNoteStorage.previewMarkdown(from: document)
+        if note.richTextData == expectedData, note.markdown == expectedMarkdown {
             return
         }
 
-        let loadedSections = DocumentNoteStorage.sections(from: note)
-        sections = loadedSections
-
-        if let activeSectionID,
-           sections.contains(where: { $0.id == activeSectionID }) == false {
-            self.activeSectionID = nil
-        }
+        document = DocumentNoteStorage.attributedDocument(from: note)
     }
 }
 
-private struct DocumentNoteEditorSectionView: View {
-    let number: Int
-    let section: DocumentNoteSectionModel
-    let canMoveUp: Bool
-    let canMoveDown: Bool
-    @Binding var noteText: NSAttributedString
-    @Binding var activeSectionID: UUID?
-    let command: DocumentNoteRichTextCommand?
-    let commandSerial: Int
-    let navigate: (String) -> Void
-    let moveUp: () -> Void
-    let moveDown: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.small) {
-            HStack(spacing: AppSpacing.small) {
-                Text("\(number).")
-                    .font(AppText.monoCaption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, alignment: .trailing)
-
-                Button {
-                    navigate(section.anchor)
-                } label: {
-                    Text(section.anchor)
-                        .font(AppText.monoCaption)
-                        .foregroundStyle(Color.accentColor)
-                        .underline()
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .help("Jump to PDF reference")
-
-                Spacer()
-
-                Button(action: moveUp) {
-                    Image(systemName: "arrow.up")
-                }
-                .disabled(!canMoveUp)
-                .help("Move reference up")
-
-                Button(action: moveDown) {
-                    Image(systemName: "arrow.down")
-                }
-                .disabled(!canMoveDown)
-                .help("Move reference down")
-            }
-
-            DocumentNoteRichTextView(
-                text: $noteText,
-                sectionID: section.id,
-                activeSectionID: $activeSectionID,
-                command: command,
-                commandSerial: commandSerial
-            )
-            .frame(minHeight: 96, maxHeight: 180)
-            .padding(AppSpacing.xsmall)
-            .background(AppColor.readerBackground)
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
-        }
-        .padding(AppSpacing.small)
-        .background(AppColor.panelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
-    }
+enum DocumentNoteEditorPresentation {
+    case pane
+    case page
 }
 
 private enum DocumentNoteRichTextCommand {
     case bold
     case italic
     case underline
+    case fontSize(CGFloat)
+    case fontFamily(DocumentNoteFontFamily)
+    case textStyle(DocumentNoteTextStyle)
+}
+
+private enum DocumentNoteTextStyle: String, CaseIterable, Identifiable {
+    case title
+    case heading
+    case subheading
+    case body
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .title: "Title"
+        case .heading: "Heading"
+        case .subheading: "Subheading"
+        case .body: "Body"
+        }
+    }
+
+    var size: CGFloat {
+        switch self {
+        case .title: 28
+        case .heading: 22
+        case .subheading: 18
+        case .body: 15
+        }
+    }
+
+    static let availableSizes: [CGFloat] = [12, 14, 15, 16, 18, 20, 22, 24, 28, 32]
+}
+
+private enum DocumentNoteFontFamily: String, CaseIterable, Identifiable {
+    case system
+    case serif
+    case rounded
+    case mono
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: "System"
+        case .serif: "Serif"
+        case .rounded: "Rounded"
+        case .mono: "Mono"
+        }
+    }
 }
 
 private struct DocumentNoteRichTextView: NSViewRepresentable {
     @Binding var text: NSAttributedString
-    let sectionID: UUID
-    @Binding var activeSectionID: UUID?
+    @Binding var isFocused: Bool
     let command: DocumentNoteRichTextCommand?
     let commandSerial: Int
+    let navigate: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, activeSectionID: $activeSectionID, sectionID: sectionID)
+        Coordinator(text: $text, isFocused: $isFocused, navigate: navigate)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -228,7 +272,17 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
         let textView = FocusTrackingRichTextView()
         textView.delegate = context.coordinator
         textView.onFocus = {
-            context.coordinator.activeSectionID = context.coordinator.sectionID
+            context.coordinator.isFocused = true
+        }
+        textView.onBlur = {
+            context.coordinator.isFocused = false
+        }
+        textView.onLinkClick = { link in
+            guard let anchor = DocumentNoteStorage.anchor(fromLink: link) else {
+                return false
+            }
+            context.coordinator.navigate(anchor)
+            return true
         }
         textView.drawsBackground = false
         textView.isRichText = true
@@ -239,6 +293,14 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
         textView.usesFindBar = true
         textView.font = NSFont.preferredFont(forTextStyle: .body)
         textView.textColor = .labelColor
+        textView.typingAttributes = [
+            .font: NSFont.preferredFont(forTextStyle: .body),
+            .foregroundColor: NSColor.labelColor
+        ]
+        textView.linkTextAttributes = [
+            .foregroundColor: NSColor.linkColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue
+        ]
         textView.textContainerInset = NSSize(width: 0, height: 0)
         textView.textContainer?.lineFragmentPadding = 0
         textView.textContainer?.widthTracksTextView = true
@@ -260,12 +322,13 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
         }
 
         context.coordinator.textView = textView
-        scrollView.hasVerticalScroller = false
-        scrollView.hasHorizontalScroller = false
-
         let currentText = textView.attributedString()
         if currentText.isEqual(to: text) == false {
+            let selection = textView.selectedRange()
             textView.textStorage?.setAttributedString(text)
+            if selection.location != NSNotFound, NSMaxRange(selection) <= textView.string.utf16.count {
+                textView.setSelectedRange(selection)
+            }
         }
 
         if context.coordinator.handledCommandSerial != commandSerial,
@@ -278,15 +341,16 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         @Binding var text: NSAttributedString
-        @Binding var activeSectionID: UUID?
+        @Binding var isFocused: Bool
         weak var textView: NSTextView?
         var handledCommandSerial = 0
-        let sectionID: UUID
+        var lastSelectedRange = NSRange(location: NSNotFound, length: 0)
+        let navigate: (String) -> Void
 
-        init(text: Binding<NSAttributedString>, activeSectionID: Binding<UUID?>, sectionID: UUID) {
+        init(text: Binding<NSAttributedString>, isFocused: Binding<Bool>, navigate: @escaping (String) -> Void) {
             _text = text
-            _activeSectionID = activeSectionID
-            self.sectionID = sectionID
+            _isFocused = isFocused
+            self.navigate = navigate
         }
 
         func textDidChange(_ notification: Notification) {
@@ -294,8 +358,20 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
                 return
             }
 
-            activeSectionID = sectionID
             text = textView.attributedString()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else {
+                return
+            }
+
+            let selection = textView.selectedRange()
+            guard selection.location != NSNotFound else {
+                return
+            }
+
+            lastSelectedRange = selection
         }
 
         func textView(
@@ -325,15 +401,11 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
             }
 
             textView.window?.makeFirstResponder(textView)
-            activeSectionID = sectionID
+            restoreSelectionIfNeeded(in: textView)
 
             let range = textView.selectedRange()
             if range.length == 0 {
-                let updatedTypingAttributes = toggledTypingAttributes(
-                    current: textView.typingAttributes,
-                    command: command
-                )
-                textView.typingAttributes = updatedTypingAttributes
+                textView.typingAttributes = toggledTypingAttributes(current: textView.typingAttributes, command: command)
                 return
             }
 
@@ -342,9 +414,29 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
                 toggleUnderline(in: textStorage, range: range)
             case .bold, .italic:
                 toggleFontTrait(command, in: textStorage, range: range)
+            case .fontSize(let size):
+                applyFontSize(size, in: textStorage, range: range)
+            case .fontFamily(let family):
+                applyFontFamily(family, in: textStorage, range: range)
+            case .textStyle(let style):
+                applyTextStyle(style, in: textStorage, range: range)
             }
 
+            textView.setSelectedRange(range)
+            lastSelectedRange = range
             text = textView.attributedString()
+        }
+
+        private func restoreSelectionIfNeeded(in textView: NSTextView) {
+            guard lastSelectedRange.location != NSNotFound,
+                  NSMaxRange(lastSelectedRange) <= textView.string.utf16.count else {
+                return
+            }
+
+            let currentSelection = textView.selectedRange()
+            if currentSelection.length == 0 && lastSelectedRange.length > 0 {
+                textView.setSelectedRange(lastSelectedRange)
+            }
         }
 
         private func toggledTypingAttributes(
@@ -360,6 +452,19 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
             case .bold, .italic:
                 let existingFont = (updated[.font] as? NSFont) ?? NSFont.preferredFont(forTextStyle: .body)
                 updated[.font] = toggledFont(for: existingFont, command: command)
+            case .fontSize(let size):
+                let existingFont = (updated[.font] as? NSFont) ?? NSFont.preferredFont(forTextStyle: .body)
+                updated[.font] = font(byReplacing: existingFont, size: size)
+            case .fontFamily(let family):
+                let existingFont = (updated[.font] as? NSFont) ?? NSFont.preferredFont(forTextStyle: .body)
+                updated[.font] = font(byReplacing: existingFont, family: family)
+            case .textStyle(let style):
+                let existingFont = (updated[.font] as? NSFont) ?? NSFont.preferredFont(forTextStyle: .body)
+                updated[.font] = font(byReplacing: existingFont, size: style.size)
+            }
+
+            if updated[.foregroundColor] == nil {
+                updated[.foregroundColor] = NSColor.labelColor
             }
 
             return updated
@@ -371,11 +476,7 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
             textStorage.addAttribute(.underlineStyle, value: nextValue, range: range)
         }
 
-        private func toggleFontTrait(
-            _ command: DocumentNoteRichTextCommand,
-            in textStorage: NSTextStorage,
-            range: NSRange
-        ) {
+        private func toggleFontTrait(_ command: DocumentNoteRichTextCommand, in textStorage: NSTextStorage, range: NSRange) {
             let fontManager = NSFontManager.shared
             textStorage.beginEditing()
             textStorage.enumerateAttribute(.font, in: range, options: []) { value, subrange, _ in
@@ -397,7 +498,7 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
                 trait = .boldFontMask
             case .italic:
                 trait = .italicFontMask
-            case .underline:
+            case .underline, .fontSize, .fontFamily, .textStyle:
                 return font
             }
 
@@ -408,10 +509,73 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
             return fontManager.convert(font, toHaveTrait: trait)
         }
 
-        private func handleListPrefixTrigger(
-            in textView: NSTextView,
-            affectedCharRange: NSRange
-        ) -> Bool {
+        private func applyFontSize(_ size: CGFloat, in textStorage: NSTextStorage, range: NSRange) {
+            textStorage.beginEditing()
+            textStorage.enumerateAttribute(.font, in: range, options: []) { value, subrange, _ in
+                let currentFont = (value as? NSFont) ?? NSFont.preferredFont(forTextStyle: .body)
+                textStorage.addAttribute(.font, value: font(byReplacing: currentFont, size: size), range: subrange)
+            }
+            textStorage.endEditing()
+        }
+
+        private func applyFontFamily(_ family: DocumentNoteFontFamily, in textStorage: NSTextStorage, range: NSRange) {
+            textStorage.beginEditing()
+            textStorage.enumerateAttribute(.font, in: range, options: []) { value, subrange, _ in
+                let currentFont = (value as? NSFont) ?? NSFont.preferredFont(forTextStyle: .body)
+                textStorage.addAttribute(.font, value: font(byReplacing: currentFont, family: family), range: subrange)
+            }
+            textStorage.endEditing()
+        }
+
+        private func applyTextStyle(_ style: DocumentNoteTextStyle, in textStorage: NSTextStorage, range: NSRange) {
+            textStorage.beginEditing()
+            textStorage.enumerateAttribute(.font, in: range, options: []) { value, subrange, _ in
+                let currentFont = (value as? NSFont) ?? NSFont.preferredFont(forTextStyle: .body)
+                let family = inferredFamily(for: currentFont)
+                let updatedFont = font(byReplacing: currentFont, size: style.size, family: family)
+                textStorage.addAttribute(.font, value: updatedFont, range: subrange)
+            }
+            textStorage.endEditing()
+        }
+
+        private func font(byReplacing font: NSFont, size: CGFloat? = nil, family: DocumentNoteFontFamily? = nil) -> NSFont {
+            let fontManager = NSFontManager.shared
+            let traits = fontManager.traits(of: font)
+            let targetSize = size ?? font.pointSize
+            let targetFamily = family ?? inferredFamily(for: font)
+            var rebuilt = baseFont(size: targetSize, family: targetFamily)
+
+            if traits.contains(.boldFontMask) {
+                rebuilt = fontManager.convert(rebuilt, toHaveTrait: .boldFontMask)
+            }
+            if traits.contains(.italicFontMask) {
+                rebuilt = fontManager.convert(rebuilt, toHaveTrait: .italicFontMask)
+            }
+
+            return rebuilt
+        }
+
+        private func baseFont(size: CGFloat, family: DocumentNoteFontFamily) -> NSFont {
+            switch family {
+            case .system:
+                return NSFont.systemFont(ofSize: size)
+            case .serif:
+                return NSFont(descriptor: .preferredFontDescriptor(forTextStyle: .body).withDesign(.serif) ?? .preferredFontDescriptor(forTextStyle: .body), size: size) ?? NSFont.systemFont(ofSize: size)
+            case .rounded:
+                return NSFont(descriptor: .preferredFontDescriptor(forTextStyle: .body).withDesign(.rounded) ?? .preferredFontDescriptor(forTextStyle: .body), size: size) ?? NSFont.systemFont(ofSize: size)
+            case .mono:
+                return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+            }
+        }
+
+        private func inferredFamily(for font: NSFont) -> DocumentNoteFontFamily {
+            if font.fontDescriptor.symbolicTraits.contains(.monoSpace) {
+                return .mono
+            }
+            return .system
+        }
+
+        private func handleListPrefixTrigger(in textView: NSTextView, affectedCharRange: NSRange) -> Bool {
             let nsString = textView.string as NSString
             let paragraphRange = nsString.paragraphRange(for: NSRange(location: affectedCharRange.location, length: 0))
             let lineRange = lineContentRange(in: nsString, paragraphRange: paragraphRange)
@@ -430,10 +594,7 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
             return false
         }
 
-        private func handleListContinuation(
-            in textView: NSTextView,
-            affectedCharRange: NSRange
-        ) -> Bool {
+        private func handleListContinuation(in textView: NSTextView, affectedCharRange: NSRange) -> Bool {
             let nsString = textView.string as NSString
             let paragraphRange = nsString.paragraphRange(for: NSRange(location: affectedCharRange.location, length: 0))
             let lineRange = lineContentRange(in: nsString, paragraphRange: paragraphRange)
@@ -470,25 +631,19 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
             return false
         }
 
-        private func replaceCharacters(
-            in textView: NSTextView,
-            range: NSRange,
-            with replacement: String
-        ) {
+        private func replaceCharacters(in textView: NSTextView, range: NSRange, with replacement: String) {
             textView.textStorage?.replaceCharacters(in: range, with: replacement)
             let cursorLocation = range.location + (replacement as NSString).length
             textView.setSelectedRange(NSRange(location: cursorLocation, length: 0))
+            lastSelectedRange = textView.selectedRange()
             text = textView.attributedString()
         }
 
-        private func insertText(
-            in textView: NSTextView,
-            range: NSRange,
-            text insertedText: String
-        ) {
+        private func insertText(in textView: NSTextView, range: NSRange, text insertedText: String) {
             textView.textStorage?.replaceCharacters(in: range, with: insertedText)
             let cursorLocation = range.location + (insertedText as NSString).length
             textView.setSelectedRange(NSRange(location: cursorLocation, length: 0))
+            lastSelectedRange = textView.selectedRange()
             text = textView.attributedString()
         }
 
@@ -566,6 +721,8 @@ private struct DocumentNoteRichTextView: NSViewRepresentable {
 
 private final class FocusTrackingRichTextView: NSTextView {
     var onFocus: (() -> Void)?
+    var onBlur: (() -> Void)?
+    var onLinkClick: ((Any) -> Bool)?
 
     override func becomeFirstResponder() -> Bool {
         let becameFirstResponder = super.becomeFirstResponder()
@@ -573,5 +730,20 @@ private final class FocusTrackingRichTextView: NSTextView {
             onFocus?()
         }
         return becameFirstResponder
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            onBlur?()
+        }
+        return resigned
+    }
+
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        if let onLinkClick, onLinkClick(link) {
+            return
+        }
+        super.clicked(onLink: link, at: charIndex)
     }
 }

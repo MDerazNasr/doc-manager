@@ -144,16 +144,24 @@ struct TopCommandBar: View {
                     .font(AppText.caption)
                     .padding(.horizontal, AppSpacing.small)
                     .padding(.vertical, 7)
-                    .appPill(selected: section == appState.selectedSection)
+                    .appPill(selected: isSectionActive(section))
 
                 Image(systemName: section.symbolName)
                     .font(.system(size: 14, weight: .medium))
                     .frame(width: 30, height: 30)
                     .contentShape(Rectangle())
-                    .appPill(selected: section == appState.selectedSection)
+                    .appPill(selected: isSectionActive(section))
             }
         }
         .buttonStyle(.plain)
         .help(section.title)
+    }
+
+    private func isSectionActive(_ section: WorkspaceSection) -> Bool {
+        if section == .reader {
+            return appState.focusedZone == .left || appState.selectedSection == .reader
+        }
+
+        return appState.rightZoneSection == section
     }
 }

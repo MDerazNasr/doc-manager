@@ -17,28 +17,42 @@ struct SelectionWorkItemContentView: View {
         return appState.aiGenerationState
     }
 
+    private var isDocumentChatItem: Bool {
+        guard let note = note(for: item) else {
+            return false
+        }
+
+        return NoteAnchorCodec.isDocumentChatAnchor(note.sourceAnchor)
+    }
+
+    private var isDocumentNoteItem: Bool {
+        note(for: item)?.sourceAnchor == NoteAnchorCodec.documentNoteAnchor
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: AppSpacing.large) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: AppSpacing.xsmall) {
-                    Label(item.title, systemImage: item.kind.symbolName)
-                        .font(AppText.row.weight(.semibold))
-                        .lineLimit(2)
+            if !isDocumentChatItem && !isDocumentNoteItem {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: AppSpacing.xsmall) {
+                        Label(item.title, systemImage: item.kind.symbolName)
+                            .font(AppText.row.weight(.semibold))
+                            .lineLimit(2)
 
-                    Text(item.sourceAnchor)
-                        .font(AppText.monoCaption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        Text(item.sourceAnchor)
+                            .font(AppText.monoCaption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        copy(note(for: item)?.markdown ?? item.body)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .help("Copy content")
                 }
-
-                Spacer()
-
-                Button {
-                    copy(note(for: item)?.markdown ?? item.body)
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                }
-                .help("Copy content")
             }
 
             if let note = note(for: item),
@@ -78,7 +92,8 @@ struct SelectionWorkItemContentView: View {
                 DocumentNoteEditorView(
                     note: note,
                     save: save,
-                    navigate: appState.navigateToPDFAnchor
+                    navigate: appState.navigateToPDFAnchor,
+                    presentation: appState.expandedSelectionWorkItemID == item.id ? .page : .pane
                 )
             } else if let note = note(for: item),
                       NoteAnchorCodec.isDocumentChatAnchor(note.sourceAnchor),
@@ -120,7 +135,7 @@ struct SelectionWorkItemContentView: View {
                 .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
             }
         }
-        .padding(AppSpacing.large)
+        .padding((isDocumentChatItem || isDocumentNoteItem) ? AppSpacing.medium : AppSpacing.large)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppColor.panelBackground)
     }
@@ -195,7 +210,6 @@ private struct DocumentChatTabView: View {
     let knowledgeObject: KnowledgeObject
     @State private var draft = ""
     @State private var historyVisible = false
-    @State private var titleDraft = ""
     @State private var expandedRetrievedContextMessageIDs: Set<Int> = []
     @State private var composerAttachments: [DocumentChatAttachment] = []
 
@@ -239,140 +253,70 @@ private struct DocumentChatTabView: View {
             .filter { !openChatIDs.contains($0.id) }
     }
 
+    private var trimmedDraft: String {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var slashCommandText: String? {
+        guard trimmedDraft.hasPrefix("/") else {
+            return nil
+        }
+
+        return trimmedDraft
+    }
+
+    private var slashSuggestions: [DocumentChatSlashCommand] {
+        guard let slashCommandText else {
+            return []
+        }
+
+        let token = slashCommandText
+            .dropFirst()
+            .split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+            .first
+            .map { String($0).lowercased() } ?? ""
+
+        if token.isEmpty {
+            return DocumentChatSlashCommand.allCases
+        }
+
+        return DocumentChatSlashCommand.allCases.filter {
+            $0.command.hasPrefix(token) || $0.aliases.contains(where: { $0.hasPrefix(token) })
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.medium) {
-            header
-            openTabsRow
+        VStack(alignment: .leading, spacing: AppSpacing.small) {
             transcriptView
             composerView
         }
-        .onAppear {
-            titleDraft = note.title
-        }
-        .onChange(of: note.title) { _, newValue in
-            if newValue != titleDraft {
-                titleDraft = newValue
-            }
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: AppSpacing.small) {
-            VStack(alignment: .leading, spacing: 4) {
-                TextField("Chat title", text: $titleDraft)
-                    .textFieldStyle(.plain)
-                    .font(AppText.row.weight(.semibold))
-                    .onSubmit(renameChat)
-
-                Text("Whole document")
-                    .font(AppText.monoCaption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, AppSpacing.small)
-            .padding(.vertical, 8)
-            .background(AppColor.readerBackground)
-            .overlay(
-                RoundedRectangle(cornerRadius: AppRadius.medium)
-                    .stroke(AppColor.borderMuted, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.medium))
-
-            Spacer()
-
-            headerButton("clock.arrow.circlepath", "History") {
-                historyVisible.toggle()
-            }
-
-            headerButton("arrow.clockwise", "Regenerate") {
-                DocumentChatCoordinator.regenerateLastAnswer(
-                    note: note,
-                    knowledgeObject: knowledgeObject,
-                    modelContext: modelContext,
-                    appState: appState
-                )
-            }
-            .disabled(messages.last(where: { $0.role == .user }) == nil)
-
-            headerButton("plus.bubble", "New Chat") {
-                DocumentChatCoordinator.startNewChat(
-                    for: knowledgeObject,
-                    modelContext: modelContext,
-                    appState: appState
-                )
-            }
-
-            headerButton("pencil", "Rename") {
-                renameChat()
-            }
-            .disabled(titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-            headerButton(
-                isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                isExpanded ? "Exit Full Screen" : "Full Screen"
-            ) {
-                toggleFullScreen()
-            }
-
-            headerButton("trash", "Delete", destructive: true) {
-                deleteChat()
-            }
-        }
-    }
-
-    private var openTabsRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: AppSpacing.small) {
-                ForEach(openChatTabs) { tab in
-                    Button {
-                        appState.selectedSelectionWorkItemID = tab.id
-                        appState.readerDetailVisible = true
-                    } label: {
-                        HStack(spacing: AppSpacing.xsmall) {
-                            Image(systemName: "message")
-                                .font(.system(size: 11, weight: .medium))
-                            Text(tab.title)
-                                .font(AppText.caption)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, AppSpacing.small)
-                        .padding(.vertical, 7)
-                        .appPill(selected: tab.relatedID == note.id)
-                    }
-                    .buttonStyle(.plain)
-                    .help(tab.title)
-                }
-            }
+        .onChange(of: appState.documentChatUICommandSerial) { _, _ in
+            handleExternalChatCommand()
         }
     }
 
     private var transcriptView: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: AppSpacing.medium) {
-                    if messages.isEmpty {
-                        VStack(alignment: .leading, spacing: AppSpacing.small) {
-                            Text("Ask about this document")
-                                .font(AppText.row.weight(.semibold))
-                            Text("This chat always uses the whole document as context. Add attachments if you want to compare against other files.")
-                                .font(AppText.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(AppSpacing.medium)
-                        .background(AppColor.panelBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: AppRadius.medium))
-                    } else {
+                LazyVStack(alignment: .leading, spacing: AppSpacing.large) {
+                    if !messages.isEmpty {
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                             chatRow(for: message, at: index)
                                 .id(message.id)
                         }
                     }
                 }
+                .frame(maxWidth: 920, alignment: .center)
                 .padding(AppSpacing.medium)
+                .frame(maxWidth: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(AppColor.readerBackground)
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.medium))
+            .overlay(
+                RoundedRectangle(cornerRadius: AppRadius.large)
+                    .stroke(AppColor.borderMuted, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: AppRadius.large))
             .onAppear {
                 scrollToLatestMessage(with: proxy)
             }
@@ -397,42 +341,47 @@ private struct DocumentChatTabView: View {
             }
 
             VStack(alignment: .leading, spacing: AppSpacing.small) {
+                if !slashSuggestions.isEmpty {
+                    slashCommandsView
+                }
+
                 ZStack(alignment: .topLeading) {
-                    if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if draft.isEmpty {
                         Text("Ask about this document")
                             .font(AppText.body)
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
+                            .padding(.horizontal, 6)
                             .padding(.vertical, 8)
                     }
 
-                    TextEditor(text: $draft)
-                        .font(AppText.body)
-                        .frame(minHeight: 92, maxHeight: 160)
-                        .scrollContentBackground(.hidden)
-                        .background(Color.clear)
+                    ChatComposerTextView(text: $draft)
+                        .frame(minHeight: 76, maxHeight: 132)
                 }
 
                 HStack(spacing: AppSpacing.small) {
-                    headerButton("paperclip", "Add Attachment") {
+                    Text("/ for commands")
+                        .font(AppText.monoCaption)
+                        .foregroundStyle(.secondary)
+
+                    chatToolbarButton("paperclip", "Add Attachment") {
                         composerAttachments.append(contentsOf: DocumentChatAttachmentService.pickAttachments(appState: appState))
                     }
 
                     Spacer()
 
-                    headerButton("arrow.up.circle.fill", "Send") {
+                    chatToolbarButton("arrow.up.circle.fill", "Send") {
                         send()
                     }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(trimmedDraft.isEmpty)
                 }
             }
-            .padding(AppSpacing.small)
+            .padding(AppSpacing.medium)
             .background(AppColor.readerBackground)
             .overlay(
-                RoundedRectangle(cornerRadius: AppRadius.medium)
+                RoundedRectangle(cornerRadius: AppRadius.large)
                     .stroke(AppColor.borderMuted, lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.medium))
+            .clipShape(RoundedRectangle(cornerRadius: AppRadius.large))
         }
     }
 
@@ -524,8 +473,10 @@ private struct DocumentChatTabView: View {
     @ViewBuilder
     private func chatRow(for message: DocumentChatMessage, at index: Int) -> some View {
         let isUser = message.role == .user
-        HStack {
-            if isUser {
+        HStack(alignment: .bottom, spacing: AppSpacing.small) {
+            if !isUser {
+                chatAvatar(symbolName: "sparkles", fill: Color.accentColor.opacity(0.12), foreground: Color.accentColor)
+            } else {
                 Spacer(minLength: 40)
             }
 
@@ -568,18 +519,24 @@ private struct DocumentChatTabView: View {
                         selectionContextMessageView(selectionContext)
                     }
                 } else {
-                    weakContextWarningView(for: message, at: index)
-                    retrievalStatsView(for: message)
                     citationRow(for: message)
-                    retrievedContextView(for: message)
                 }
             }
             .padding(AppSpacing.medium)
             .background(isUser ? AppColor.objectSelected : AppColor.panelBackground)
-            .clipShape(RoundedRectangle(cornerRadius: AppRadius.medium))
-            .frame(maxWidth: 620, alignment: .leading)
+            .overlay(
+                RoundedRectangle(cornerRadius: AppRadius.large)
+                    .stroke(
+                        isUser ? Color.accentColor.opacity(0.14) : AppColor.borderMuted,
+                        lineWidth: 1
+                    )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: AppRadius.large))
+            .frame(maxWidth: isUser ? 520 : 620, alignment: .leading)
 
-            if !isUser {
+            if isUser {
+                chatAvatar(symbolName: "person.fill", fill: AppColor.subtleFill, foreground: .primary)
+            } else {
                 Spacer(minLength: 40)
             }
         }
@@ -606,44 +563,26 @@ private struct DocumentChatTabView: View {
         }
         .font(AppText.body)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .multilineTextAlignment(.leading)
         .textSelection(.enabled)
     }
 
     @ViewBuilder
     private func selectionContextComposerView(_ selectionContext: PDFSelectionContext) -> some View {
-        VStack(alignment: .leading, spacing: AppSpacing.xsmall) {
-            HStack {
-                Text("Queued Selection")
-                    .font(AppText.caption.weight(.semibold))
-
-                Spacer()
-
-                Button("Clear") {
-                    appState.clearDocumentChatComposerRequest(for: note.id)
-                }
-                .buttonStyle(.plain)
-            }
-
-            Text(selectionContext.text)
-                .font(AppText.caption)
-                .lineLimit(4)
-                .padding(AppSpacing.small)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AppColor.readerBackground)
-                .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
-
-            Text(selectionContext.sourceAnchor)
+        HStack(spacing: AppSpacing.small) {
+            Text("Selection queued")
                 .font(AppText.monoCaption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+
+            Spacer()
+
+            Button("Clear") {
+                appState.clearDocumentChatComposerRequest(for: note.id)
+            }
+            .buttonStyle(.plain)
+            .font(AppText.monoCaption)
         }
-        .padding(AppSpacing.small)
-        .background(AppColor.panelBackground)
-        .overlay(
-            RoundedRectangle(cornerRadius: AppRadius.medium)
-                .stroke(AppColor.borderMuted, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: AppRadius.medium))
     }
 
     @ViewBuilder
@@ -820,11 +759,6 @@ private struct DocumentChatTabView: View {
     @ViewBuilder
     private func selectionContextMessageView(_ selectionContext: PDFSelectionContext) -> some View {
         VStack(alignment: .leading, spacing: AppSpacing.xsmall) {
-            Text(selectionContext.sourceAnchor)
-                .font(AppText.monoCaption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-
             Text(selectionContext.text)
                 .font(AppText.caption)
                 .lineLimit(4)
@@ -835,22 +769,68 @@ private struct DocumentChatTabView: View {
         }
     }
 
-    private func headerButton(
+    private func chatToolbarButton(
         _ symbolName: String,
         _ title: String,
-        destructive: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbolName)
-                .font(AppText.caption)
-                .padding(.horizontal, AppSpacing.small)
-                .padding(.vertical, 7)
+            Image(systemName: symbolName)
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: 34, height: 34)
                 .appPill()
         }
         .buttonStyle(.plain)
-        .foregroundStyle(destructive ? Color.red : Color.primary)
         .help(title)
+    }
+
+    private func chatAvatar(symbolName: String, fill: Color, foreground: Color) -> some View {
+        Image(systemName: symbolName)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(foreground)
+            .frame(width: 28, height: 28)
+            .background(fill)
+            .clipShape(Circle())
+    }
+
+    @ViewBuilder
+    private var slashCommandsView: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.xsmall) {
+            Text("Commands")
+                .font(AppText.monoCaption)
+                .foregroundStyle(.secondary)
+
+            ForEach(slashSuggestions) { command in
+                Button {
+                    applySlashSuggestion(command)
+                } label: {
+                    HStack(alignment: .top, spacing: AppSpacing.small) {
+                        Text(command.syntax)
+                            .font(AppText.monoCaption)
+                            .frame(width: 168, alignment: .leading)
+
+                        Text(command.summary)
+                            .font(AppText.caption)
+                            .foregroundStyle(.secondary)
+
+                        Spacer()
+                    }
+                    .padding(.horizontal, AppSpacing.small)
+                    .padding(.vertical, 8)
+                    .background(AppColor.readerBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
+                }
+                .buttonStyle(.plain)
+                .help(command.summary)
+            }
+        }
+        .padding(AppSpacing.small)
+        .background(AppColor.panelBackground)
+        .overlay(
+            RoundedRectangle(cornerRadius: AppRadius.medium)
+                .stroke(AppColor.borderMuted, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.medium))
     }
 
     private func scrollToLatestMessage(with proxy: ScrollViewProxy) {
@@ -862,6 +842,20 @@ private struct DocumentChatTabView: View {
             withAnimation(.easeOut(duration: 0.2)) {
                 proxy.scrollTo(messageID, anchor: .bottom)
             }
+        }
+    }
+
+    private func handleExternalChatCommand() {
+        guard let command = appState.documentChatUICommand else {
+            return
+        }
+
+        switch command {
+        case .toggleHistory(let noteID):
+            guard noteID == note.id else {
+                return
+            }
+            historyVisible.toggle()
         }
     }
 
@@ -878,8 +872,12 @@ private struct DocumentChatTabView: View {
     }
 
     private func send() {
-        let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let question = trimmedDraft
         guard !question.isEmpty else {
+            return
+        }
+
+        if handleSlashCommand(question) {
             return
         }
 
@@ -899,10 +897,10 @@ private struct DocumentChatTabView: View {
         appState.clearDocumentChatComposerRequest(for: note.id)
     }
 
-    private func renameChat() {
+    private func renameChat(to title: String) {
         DocumentChatCoordinator.renameChat(
             note,
-            title: titleDraft,
+            title: title,
             modelContext: modelContext,
             appState: appState
         )
@@ -928,6 +926,302 @@ private struct DocumentChatTabView: View {
 
     private func chatTimestamp(_ chat: ResearchNote) -> String {
         chatTimestampFormatter.string(from: chat.updatedAt)
+    }
+
+    private func applySlashSuggestion(_ command: DocumentChatSlashCommand) {
+        if command.requiresArgument {
+            draft = command.syntax + " "
+        } else {
+            draft = command.syntax
+            _ = handleSlashCommand(draft)
+        }
+    }
+
+    @discardableResult
+    private func handleSlashCommand(_ commandText: String) -> Bool {
+        guard commandText.hasPrefix("/") else {
+            return false
+        }
+
+        let body = String(commandText.dropFirst())
+        let parts = body.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+        guard let rawCommand = parts.first?.lowercased() else {
+            return true
+        }
+
+        let argument = parts.count > 1
+            ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+
+        guard let command = DocumentChatSlashCommand.resolve(rawCommand) else {
+            appState.statusMessage = "Unknown command: /\(rawCommand)"
+            return true
+        }
+
+        switch command {
+        case .help:
+            historyVisible = false
+            draft = "/"
+            appState.statusMessage = "Chat commands shown"
+        case .new:
+            draft = ""
+            DocumentChatCoordinator.startNewChat(
+                for: knowledgeObject,
+                modelContext: modelContext,
+                appState: appState
+            )
+        case .history:
+            draft = ""
+            historyVisible = true
+            appState.statusMessage = "Showing closed chats"
+        case .resume:
+            draft = ""
+            if argument.isEmpty {
+                historyVisible = true
+                appState.statusMessage = "Showing closed chats"
+            } else {
+                openClosedChat(matching: argument)
+            }
+        case .switchTab:
+            draft = ""
+            openChatTab(matching: argument)
+        case .rename:
+            guard !argument.isEmpty else {
+                appState.statusMessage = "Use /rename <title>"
+                return true
+            }
+            renameChat(to: argument)
+            draft = ""
+        case .delete:
+            draft = ""
+            deleteChat()
+        case .regenerate:
+            draft = ""
+            DocumentChatCoordinator.regenerateLastAnswer(
+                note: note,
+                knowledgeObject: knowledgeObject,
+                modelContext: modelContext,
+                appState: appState
+            )
+        case .attach:
+            draft = ""
+            composerAttachments.append(contentsOf: DocumentChatAttachmentService.pickAttachments(appState: appState))
+        case .expand:
+            draft = ""
+            if !isExpanded {
+                toggleFullScreen()
+            }
+        case .collapse:
+            draft = ""
+            if isExpanded {
+                toggleFullScreen()
+            }
+        case .clearSelection:
+            draft = ""
+            appState.clearDocumentChatComposerRequest(for: note.id)
+            appState.statusMessage = "Cleared queued selection"
+        }
+
+        return true
+    }
+
+    private func openChatTab(matching argument: String) {
+        guard !argument.isEmpty else {
+            appState.statusMessage = "Use /switch <number|title>"
+            return
+        }
+
+        if let index = Int(argument), index > 0, index <= openChatTabs.count {
+            let tab = openChatTabs[index - 1]
+            appState.selectedSelectionWorkItemID = tab.id
+            appState.readerDetailVisible = true
+            appState.rightZoneSection = nil
+            appState.focusedZone = .right
+            appState.statusMessage = "Opened \(tab.title)"
+            return
+        }
+
+        let lowercased = argument.lowercased()
+        guard let tab = openChatTabs.first(where: { $0.title.lowercased().contains(lowercased) }) else {
+            appState.statusMessage = "No open chat matched '\(argument)'"
+            return
+        }
+
+        appState.selectedSelectionWorkItemID = tab.id
+        appState.readerDetailVisible = true
+        appState.rightZoneSection = nil
+        appState.focusedZone = .right
+        appState.statusMessage = "Opened \(tab.title)"
+    }
+
+    private func openClosedChat(matching argument: String) {
+        if let index = Int(argument), index > 0, index <= closedChats.count {
+            let chat = closedChats[index - 1]
+            appState.openDocumentChatTab(for: chat)
+            historyVisible = false
+            return
+        }
+
+        let lowercased = argument.lowercased()
+        guard let chat = closedChats.first(where: { $0.title.lowercased().contains(lowercased) }) else {
+            appState.statusMessage = "No closed chat matched '\(argument)'"
+            return
+        }
+
+        appState.openDocumentChatTab(for: chat)
+        historyVisible = false
+    }
+}
+
+private enum DocumentChatSlashCommand: String, CaseIterable, Identifiable {
+    case help
+    case new
+    case history
+    case resume
+    case switchTab = "switch"
+    case rename
+    case delete
+    case regenerate
+    case attach
+    case expand
+    case collapse
+    case clearSelection = "clearselection"
+
+    var id: String { rawValue }
+
+    var command: String { rawValue }
+
+    var syntax: String {
+        switch self {
+        case .help: "/help"
+        case .new: "/new"
+        case .history: "/history"
+        case .resume: "/resume <number|title>"
+        case .switchTab: "/switch <number|title>"
+        case .rename: "/rename <title>"
+        case .delete: "/delete"
+        case .regenerate: "/regenerate"
+        case .attach: "/attach"
+        case .expand: "/expand"
+        case .collapse: "/collapse"
+        case .clearSelection: "/clearselection"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .help: "Show available chat commands."
+        case .new: "Start a new chat tab for this document."
+        case .history: "Open the closed-chat history list."
+        case .resume: "Reopen a closed chat by index or title."
+        case .switchTab: "Switch to another open chat tab."
+        case .rename: "Rename the current chat tab."
+        case .delete: "Delete the current chat."
+        case .regenerate: "Regenerate the latest assistant answer."
+        case .attach: "Attach files to the next message."
+        case .expand: "Expand the current chat to full screen."
+        case .collapse: "Return the chat from full screen."
+        case .clearSelection: "Remove the queued PDF selection context."
+        }
+    }
+
+    var aliases: [String] {
+        switch self {
+        case .switchTab:
+            ["tab", "tabs"]
+        case .clearSelection:
+            ["clearselection", "clear", "selection"]
+        case .resume:
+            ["open"]
+        default:
+            []
+        }
+    }
+
+    var requiresArgument: Bool {
+        switch self {
+        case .resume, .switchTab, .rename:
+            return true
+        default:
+            return false
+        }
+    }
+
+    static func resolve(_ rawValue: String) -> DocumentChatSlashCommand? {
+        allCases.first { command in
+            command.command == rawValue || command.aliases.contains(rawValue)
+        }
+    }
+}
+
+private struct ChatComposerTextView: NSViewRepresentable {
+    @Binding var text: String
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = false
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+
+        let textView = NSTextView()
+        textView.delegate = context.coordinator
+        textView.drawsBackground = false
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.usesFindBar = false
+        textView.font = NSFont.preferredFont(forTextStyle: .body)
+        textView.textColor = .labelColor
+        textView.textContainerInset = NSSize(width: 6, height: 8)
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.string = text
+
+        context.coordinator.textView = textView
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        guard let textView = scrollView.documentView as? NSTextView,
+              textView.string != text else {
+            return
+        }
+
+        textView.string = text
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        @Binding var text: String
+        weak var textView: NSTextView?
+
+        init(text: Binding<String>) {
+            _text = text
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else {
+                return
+            }
+
+            let updated = textView.string
+            if updated != text {
+                text = updated
+            }
+        }
     }
 }
 

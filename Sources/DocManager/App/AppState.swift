@@ -3,7 +3,8 @@ import SwiftUI
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var selectedSection: WorkspaceSection = .library
+    @Published var selectedSection: WorkspaceSection = .reader
+    @Published var rightZoneSection: WorkspaceSection?
     @Published var selectedKnowledgeObjectID: UUID?
     @Published var activeMode: WorkspaceMode = .navigation
     @Published var preferredAppearance: AppAppearance = .system
@@ -36,18 +37,32 @@ final class AppState: ObservableObject {
     @Published var selectionCommentComposerVisible = false
     @Published var aiGenerationState: AIGenerationState?
     @Published var documentChatComposerRequest: DocumentChatComposerRequest?
+    @Published var documentChatUICommand: DocumentChatUICommand?
+    @Published var documentChatUICommandSerial = 0
     @Published var selectionWorkItems: [SelectionWorkItem] = []
     @Published var selectedSelectionWorkItemID: UUID?
     @Published var expandedSelectionWorkItemID: UUID?
     @Published var readerDetailVisible = true
+    @Published var focusedZone: AppZone = .left
+    @Published var zoneExpansion: AppZoneExpansion = .balanced
+    @Published var zoneNavigationArmed = false
+    @Published var sideZoneSplit: CGFloat = 0.58
     @Published var sidebarVisible = true
     @Published var contextPanelVisible = true
     @Published var statusMessage = "Ready"
     private var selectionMarkerCounter = 0
     private var aiGenerationTask: Task<Void, Never>?
+    private var readerDetailVisibleBeforeExpansion = true
+    private var lastLowerFocusedZone: AppZone = .left
 
     func select(_ section: WorkspaceSection) {
         selectedSection = section
+        if section == .reader {
+            focusedZone = .left
+        } else {
+            rightZoneSection = section
+            focusedZone = .right
+        }
         statusMessage = "Opened \(section.title)"
     }
 
@@ -60,6 +75,8 @@ final class AppState: ObservableObject {
     func openInReader(_ object: KnowledgeObject) {
         selectedKnowledgeObjectID = object.id
         selectedSection = .reader
+        rightZoneSection = nil
+        focusedZone = .left
         statusMessage = "Opened \(object.title)"
     }
 
@@ -168,6 +185,7 @@ final class AppState: ObservableObject {
         selectionActionRequest = action
         selectionActionRequestSerial += 1
         readerDetailVisible = true
+        focusedZone = .left
     }
 
     func showSelectionCommentComposer() {
@@ -184,6 +202,8 @@ final class AppState: ObservableObject {
 
         selectedSelectionWorkItemID = item.id
         readerDetailVisible = true
+        rightZoneSection = nil
+        focusedZone = .right
         statusMessage = "Opened \(item.title)"
     }
 
@@ -329,6 +349,8 @@ final class AppState: ObservableObject {
         selectedSelectionWorkItemID = item.id
         readerDetailVisible = true
         selectedSection = .reader
+        rightZoneSection = nil
+        focusedZone = .right
         statusMessage = "Opened \(note.title)"
     }
 
@@ -343,14 +365,20 @@ final class AppState: ObservableObject {
         selectedSelectionWorkItemID = item.id
         readerDetailVisible = true
         selectedSection = .reader
+        rightZoneSection = nil
+        focusedZone = .right
         statusMessage = "Opened \(note.title)"
     }
 
     func expandSelectionWorkItem(_ item: SelectionWorkItem) {
+        readerDetailVisibleBeforeExpansion = readerDetailVisible
         selectedSelectionWorkItemID = item.id
         expandedSelectionWorkItemID = item.id
-        readerDetailVisible = true
+        readerDetailVisible = false
+        rightZoneSection = nil
         selectedSection = .reader
+        zoneExpansion = .leftExpanded
+        focusedZone = .left
         statusMessage = "Expanded \(item.title)"
     }
 
@@ -360,7 +388,8 @@ final class AppState: ObservableObject {
         }
 
         expandedSelectionWorkItemID = nil
-        readerDetailVisible = true
+        readerDetailVisible = readerDetailVisibleBeforeExpansion
+        zoneExpansion = .balanced
         statusMessage = "Exited full-screen tab"
     }
 
@@ -370,6 +399,8 @@ final class AppState: ObservableObject {
             selectionContext: selectionContext
         )
         readerDetailVisible = true
+        rightZoneSection = nil
+        focusedZone = .right
         statusMessage = "Selection queued for chat"
     }
 
@@ -379,6 +410,11 @@ final class AppState: ObservableObject {
         }
 
         documentChatComposerRequest = nil
+    }
+
+    func requestDocumentChatUICommand(_ command: DocumentChatUICommand) {
+        documentChatUICommand = command
+        documentChatUICommandSerial += 1
     }
 
     func beginAIGeneration(_ request: AIGenerationRequestContext) {
@@ -525,12 +561,112 @@ final class AppState: ObservableObject {
 
     func toggleReaderDetailPane() {
         readerDetailVisible.toggle()
+        if readerDetailVisible {
+            rightZoneSection = nil
+            focusedZone = .right
+        } else {
+            focusedZone = .left
+        }
         statusMessage = readerDetailVisible ? "Detail pane shown" : "Focus mode"
     }
 
     func hideReaderDetailPane() {
         readerDetailVisible = false
+        focusedZone = .left
         statusMessage = "Focus mode"
+    }
+
+    func armZoneNavigation() {
+        zoneNavigationArmed = true
+        statusMessage = "Zone navigation armed"
+    }
+
+    func disarmZoneNavigation() {
+        zoneNavigationArmed = false
+    }
+
+    func focusZone(_ zone: AppZone) {
+        if zone == .left, zoneExpansion == .rightExpanded {
+            zoneExpansion = .balanced
+        } else if zone == .right, zoneExpansion == .leftExpanded {
+            zoneExpansion = .balanced
+        }
+        focusedZone = zone
+        if zone == .left || zone == .right {
+            lastLowerFocusedZone = zone
+        }
+        statusMessage = "\(zone.title) zone focused"
+    }
+
+    func handleZoneNavigation(_ key: String) -> Bool {
+        switch key {
+        case "h":
+            focusZone(.left)
+            return true
+        case "k":
+            focusZone(.top)
+            return true
+        case "l":
+            focusZone(.right)
+            return true
+        case "j":
+            if focusedZone == .top {
+                focusZone(lastLowerFocusedZone)
+            }
+            return true
+        case "\u{1b}":
+            disarmZoneNavigation()
+            return true
+        default:
+            return false
+        }
+    }
+
+    func toggleFocusedSideZoneExpansion() {
+        switch focusedZone {
+        case .left:
+            zoneExpansion = zoneExpansion == .leftExpanded ? .balanced : .leftExpanded
+            statusMessage = zoneExpansion == .leftExpanded ? "Left zone expanded" : "Side zones balanced"
+        case .right:
+            zoneExpansion = zoneExpansion == .rightExpanded ? .balanced : .rightExpanded
+            statusMessage = zoneExpansion == .rightExpanded ? "Right zone expanded" : "Side zones balanced"
+        case .top:
+            statusMessage = "Top zone cannot expand"
+        }
+    }
+
+    func resizeFocusedSideZone(using keyCode: UInt16) -> Bool {
+        let step: CGFloat = 0.03
+        switch keyCode {
+        case 123: // left
+            if focusedZone == .left {
+                sideZoneSplit = max(0.30, sideZoneSplit - step)
+            } else if focusedZone == .right {
+                sideZoneSplit = min(0.70, sideZoneSplit + step)
+            } else {
+                return false
+            }
+        case 124: // right
+            if focusedZone == .left {
+                sideZoneSplit = min(0.70, sideZoneSplit + step)
+            } else if focusedZone == .right {
+                sideZoneSplit = max(0.30, sideZoneSplit - step)
+            } else {
+                return false
+            }
+        case 126: // up
+            toggleFocusedSideZoneExpansion()
+        case 125: // down
+            zoneExpansion = .balanced
+            statusMessage = "Side zones balanced"
+        default:
+            return false
+        }
+
+        if keyCode == 123 || keyCode == 124 {
+            statusMessage = "Zone width adjusted"
+        }
+        return true
     }
 
     func exitToNavigationMode() {
@@ -585,6 +721,26 @@ final class AppState: ObservableObject {
     }
 }
 
+enum AppZone: String, CaseIterable {
+    case top
+    case left
+    case right
+
+    var title: String {
+        switch self {
+        case .top: "Top"
+        case .left: "Left"
+        case .right: "Right"
+        }
+    }
+}
+
+enum AppZoneExpansion {
+    case balanced
+    case leftExpanded
+    case rightExpanded
+}
+
 struct PDFSelectionContext: Equatable, Codable {
     let text: String
     let sourceAnchor: String
@@ -593,6 +749,10 @@ struct PDFSelectionContext: Equatable, Codable {
 struct DocumentChatComposerRequest: Equatable {
     let noteID: UUID
     let selectionContext: PDFSelectionContext
+}
+
+enum DocumentChatUICommand: Equatable {
+    case toggleHistory(noteID: UUID)
 }
 
 enum SelectionActionRequest {

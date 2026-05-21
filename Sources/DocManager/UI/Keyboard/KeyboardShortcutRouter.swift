@@ -3,6 +3,21 @@ import Foundation
 @MainActor
 enum KeyboardShortcutRouter {
     static func handle(_ event: KeyboardEvent, appState: AppState, knowledgeObjects: [KnowledgeObject]) -> Bool {
+        if event.hasControl, handleResizeShortcut(event, appState: appState) {
+            return true
+        }
+
+        if event.hasControl, event.characters == "a" {
+            appState.armZoneNavigation()
+            return true
+        }
+
+        if appState.zoneNavigationArmed {
+            if handleZoneShortcut(event, appState: appState) {
+                return true
+            }
+        }
+
         if appState.commandPaletteFocused || appState.commandPaletteVisible {
             if event.keyCode == KeyCode.escape {
                 appState.closeCommandPalette()
@@ -85,6 +100,11 @@ enum KeyboardShortcutRouter {
         }
 
         if event.keyCode == KeyCode.escape {
+            if appState.zoneNavigationArmed {
+                appState.disarmZoneNavigation()
+                return true
+            }
+
             if appState.commandPaletteVisible {
                 appState.closeCommandPalette()
                 return true
@@ -95,6 +115,23 @@ enum KeyboardShortcutRouter {
         }
 
         return false
+    }
+
+    private static func handleZoneShortcut(_ event: KeyboardEvent, appState: AppState) -> Bool {
+        guard event.hasControl || event.hasOnlyShiftOrNoModifiers else {
+            return false
+        }
+
+        return appState.handleZoneNavigation(event.characters)
+    }
+
+    private static func handleResizeShortcut(_ event: KeyboardEvent, appState: AppState) -> Bool {
+        switch event.keyCode {
+        case KeyCode.leftArrow, KeyCode.rightArrow, KeyCode.upArrow, KeyCode.downArrow:
+            return appState.resizeFocusedSideZone(using: event.keyCode)
+        default:
+            return false
+        }
     }
 
     private static func handleModeShortcut(_ event: KeyboardEvent, appState: AppState) -> Bool {
@@ -162,4 +199,8 @@ enum KeyboardShortcutRouter {
 
 private enum KeyCode {
     static let escape: UInt16 = 53
+    static let leftArrow: UInt16 = 123
+    static let rightArrow: UInt16 = 124
+    static let downArrow: UInt16 = 125
+    static let upArrow: UInt16 = 126
 }

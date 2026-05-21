@@ -488,6 +488,8 @@ enum DocumentChatCoordinator {
         )
         appState.selectedSelectionWorkItemID = item.id
         appState.readerDetailVisible = true
+        appState.rightZoneSection = nil
+        appState.focusedZone = .right
     }
 
     private static func documentNote(

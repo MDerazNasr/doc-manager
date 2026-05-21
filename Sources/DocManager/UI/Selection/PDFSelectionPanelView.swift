@@ -9,104 +9,86 @@ struct PDFSelectionPanelView: View {
     @State private var commentDraft = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.medium) {
-            HStack {
-                SectionLabel(title: "Selection")
-
-                Spacer()
-
-                if appState.pdfSelectionContext != nil {
-                    Button {
-                        appState.updatePDFSelection(nil)
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Clear selection")
-                }
-            }
-
+        VStack(alignment: .leading, spacing: AppSpacing.small) {
             if let selection = appState.pdfSelectionContext {
-                Text(selection.text)
-                    .font(AppText.caption)
-                    .lineLimit(6)
-                    .padding(AppSpacing.small)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AppColor.rowHover)
-                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
-
-                Text(selection.sourceAnchor)
-                    .font(AppText.monoCaption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                VStack(alignment: .leading, spacing: AppSpacing.small) {
-                    selectionActionButton("Add to Document Note", "doc.text") {
-                        addToDocumentNote(from: selection)
-                    }
-
-                    selectionActionButton("Sticky Note", "note") {
-                        createStickyNote(from: selection)
-                    }
-
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: AppSpacing.small) {
-                        selectionActionButton("Highlight", AnnotationKind.highlight.symbolName) {
+                        compactSelectionAction("doc.text", "Add to Note") {
+                            addToDocumentNote(from: selection)
+                        }
+
+                        compactSelectionAction("note", "Sticky") {
+                            createStickyNote(from: selection)
+                        }
+
+                        compactSelectionAction(AnnotationKind.highlight.symbolName, "Highlight") {
                             createAnnotation(from: selection, kind: .highlight)
                         }
 
-                        selectionActionButton("Underline", AnnotationKind.underline.symbolName) {
+                        compactSelectionAction(AnnotationKind.underline.symbolName, "Underline") {
                             createAnnotation(from: selection, kind: .underline)
                         }
-                    }
 
-                    Button {
-                        copy(selection)
-                    } label: {
-                        Label("Copy Selection", systemImage: "doc.on.doc")
-                    }
+                        compactSelectionAction("doc.on.doc", "Copy") {
+                            copy(selection)
+                        }
 
-                    selectionActionButton("Comment", AnnotationKind.comment.symbolName) {
-                        appState.selectionCommentComposerVisible = true
-                        appState.statusMessage = "Enter comment for selection"
-                    }
+                        compactSelectionAction(AnnotationKind.comment.symbolName, "Comment") {
+                            appState.selectionCommentComposerVisible = true
+                            appState.statusMessage = "Enter comment for selection"
+                        }
 
-                    if appState.selectionCommentComposerVisible {
+                        compactSelectionAction("sparkles", "Explain") {
+                            createExplanationTab(from: selection)
+                        }
+
+                        compactSelectionAction("message", "Ask Doc") {
+                            askDocumentAboutSelection(selection)
+                        }
+
+                        compactSelectionAction("text.badge.checkmark", "Summarize") {
+                            createSummaryStickyNote(from: selection)
+                        }
+
+                        Button {
+                            appState.updatePDFSelection(nil)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .frame(width: 28, height: 28)
+                                .appPill()
+                        }
+                        .buttonStyle(.plain)
+                        .help("Clear selection")
+                    }
+                    .padding(.horizontal, AppSpacing.small)
+                    .padding(.vertical, AppSpacing.small)
+                }
+                .background(AppColor.panelBackground)
+                .clipShape(RoundedRectangle(cornerRadius: AppRadius.medium))
+
+                if appState.selectionCommentComposerVisible {
+                    HStack(spacing: AppSpacing.small) {
                         TextField("Comment annotation", text: $commentDraft, axis: .vertical)
                             .textFieldStyle(.roundedBorder)
-                            .lineLimit(2...4)
+                            .lineLimit(1...3)
 
-                        HStack(spacing: AppSpacing.small) {
-                            Button {
-                                createCommentAnnotation(from: selection)
-                            } label: {
-                                Label("Add Comment", systemImage: AnnotationKind.comment.symbolName)
-                            }
-                            .disabled(commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || knowledgeObject == nil)
-
-                            Button {
-                                commentDraft = ""
-                                appState.selectionCommentComposerVisible = false
-                            } label: {
-                                Text("Cancel")
-                            }
-                            .buttonStyle(.plain)
+                        compactSelectionAction(AnnotationKind.comment.symbolName, "Add") {
+                            createCommentAnnotation(from: selection)
                         }
-                    }
+                        .disabled(commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || knowledgeObject == nil)
 
-                    selectionActionButton("Explain", "sparkles") {
-                        createExplanationTab(from: selection)
-                    }
-
-                    selectionActionButton("Ask Document", "message") {
-                        askDocumentAboutSelection(selection)
-                    }
-
-                    selectionActionButton("Summarize", "text.badge.checkmark") {
-                        createSummaryStickyNote(from: selection)
+                        Button("Cancel") {
+                            commentDraft = ""
+                            appState.selectionCommentComposerVisible = false
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, AppSpacing.small)
+                        .padding(.vertical, 6)
+                        .appPill()
                     }
                 }
             } else {
-                Text("Select text in the PDF to create notes, annotations, or AI actions.")
+                Text("Select text in the PDF to open actions.")
                     .font(AppText.caption)
                     .foregroundStyle(.secondary)
             }
@@ -257,6 +239,18 @@ struct PDFSelectionPanelView: View {
         appState.openInReader(knowledgeObject)
         appState.openDocumentChatTab(for: note)
         appState.openDocumentChatComposer(noteID: note.id, selectionContext: selection)
+    }
+
+    private func compactSelectionAction(_ systemImage: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(AppText.caption)
+                .padding(.horizontal, AppSpacing.small)
+                .padding(.vertical, 6)
+                .appPill()
+        }
+        .buttonStyle(.plain)
+        .help(title)
     }
 
     private func createSummaryStickyNote(from selection: PDFSelectionContext) {

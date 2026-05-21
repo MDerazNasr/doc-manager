@@ -157,70 +157,65 @@ private struct LibraryObjectCard: View {
     let compact: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.medium) {
-            HStack(alignment: .top, spacing: AppSpacing.small) {
-                Image(systemName: object.hasLocalPDF ? "doc.richtext" : "doc.text")
-                    .font(.system(size: compact ? 18 : 20, weight: .medium))
-                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                    .frame(width: compact ? 24 : 28)
+        Button {
+            appState.openInReader(object)
+        } label: {
+            VStack(alignment: .leading, spacing: AppSpacing.medium) {
+                HStack(alignment: .top, spacing: AppSpacing.small) {
+                    Image(systemName: object.hasLocalPDF ? "doc.richtext" : "doc.text")
+                        .font(.system(size: compact ? 18 : 20, weight: .medium))
+                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                        .frame(width: compact ? 24 : 28)
 
-                VStack(alignment: .leading, spacing: AppSpacing.xsmall) {
-                    HStack(alignment: .top, spacing: AppSpacing.small) {
-                        Text(object.title)
-                            .font(AppText.row.weight(.semibold))
-                            .lineLimit(compact ? 1 : 2)
+                    VStack(alignment: .leading, spacing: AppSpacing.xsmall) {
+                        HStack(alignment: .top, spacing: AppSpacing.small) {
+                            Text(object.title)
+                                .font(AppText.row.weight(.semibold))
+                                .lineLimit(compact ? 1 : 2)
 
-                        Spacer(minLength: AppSpacing.small)
+                            Spacer(minLength: AppSpacing.small)
 
-                        metadataChip(object.kind.rawValue, tint: .secondary)
-                        metadataChip(object.readingStatus.rawValue, tint: isSelected ? .accentColor : .secondary)
+                            metadataChip(object.kind.rawValue, tint: .secondary)
+                            metadataChip(object.readingStatus.rawValue, tint: isSelected ? .accentColor : .secondary)
+                        }
+
+                        Text(sourceLabel)
+                            .font(AppText.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
+                }
 
-                    Text(sourceLabel)
+                if !object.summary.isEmpty {
+                    Text(object.summary)
                         .font(AppText.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(compact ? 2 : 3)
                 }
-            }
 
-            if !object.summary.isEmpty {
-                Text(object.summary)
-                    .font(AppText.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(compact ? 2 : 3)
-            }
-
-            if !object.tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: AppSpacing.xsmall) {
-                        ForEach(object.tags.prefix(compact ? 4 : 6)) { tag in
-                            metadataChip(tag.name, tint: .accentColor)
+                if !object.tags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: AppSpacing.xsmall) {
+                            ForEach(object.tags.prefix(compact ? 4 : 6)) { tag in
+                                metadataChip(tag.name, tint: .accentColor)
+                            }
                         }
                     }
                 }
-            }
 
-            HStack(spacing: AppSpacing.small) {
-                statChip("\(pageCountLabel)", symbolName: "doc.text")
-                statChip("\(wordCountLabel)", symbolName: "textformat.abc")
-                statChip("\(object.notes.count) notes", symbolName: "note.text")
-            }
-
-            HStack(spacing: AppSpacing.small) {
-                AdaptiveToolbarButton(title: "Open", symbolName: "arrow.up.forward.square", helpText: "Open in reader") {
-                    appState.openInReader(object)
-                }
-
-                if !object.extractedText.isEmpty {
-                    AdaptiveToolbarButton(title: "Search Text", symbolName: "magnifyingglass", helpText: "Open search for this document") {
-                        appState.librarySearchText = object.title
-                        appState.select(.search)
-                    }
+                HStack(spacing: AppSpacing.small) {
+                    statChip("\(pageCountLabel)", symbolName: "doc.text")
+                    statChip("\(wordCountLabel)", symbolName: "textformat.abc")
+                    statChip("\(object.notes.count) notes", symbolName: "note.text")
                 }
             }
+            .padding(AppSpacing.medium)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .appCard(selected: isSelected)
         }
-        .padding(AppSpacing.medium)
-        .appCard(selected: isSelected)
+        .buttonStyle(.plain)
+        .help("Open \(object.title)")
     }
 
     private var sourceLabel: String {

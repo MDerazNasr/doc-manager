@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SwiftData
 
@@ -5,6 +6,7 @@ struct ReaderWorkspaceView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \KnowledgeObject.createdAt, order: .reverse) private var knowledgeObjects: [KnowledgeObject]
+    let showsWorkspaceHeader: Bool
 
     private var selectedKnowledgeObject: KnowledgeObject? {
         guard let selectedID = appState.selectedKnowledgeObjectID else {
@@ -37,25 +39,22 @@ struct ReaderWorkspaceView: View {
         return noteTabs.first(where: { $0.id == expandedID })
     }
 
+    init(showsWorkspaceHeader: Bool = true) {
+        self.showsWorkspaceHeader = showsWorkspaceHeader
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            workspaceHeader
-                .padding(AppSpacing.large)
+        if showsWorkspaceHeader {
+            VStack(spacing: 0) {
+                workspaceHeader
+                    .padding(AppSpacing.large)
 
-            AppDivider()
+                AppDivider()
 
-            switch appState.selectedSection {
-            case .reader:
                 readerContent
-            case .library:
-                LibraryWorkspaceView()
-            case .notes:
-                NotesWorkspaceView()
-            case .search:
-                LibrarySearchView()
-            case .imports:
-                importsView
             }
+        } else {
+            readerContent
         }
     }
 
@@ -138,23 +137,6 @@ struct ReaderWorkspaceView: View {
                 item: expandedNoteTab,
                 selectedKnowledgeObject: selectedKnowledgeObject
             )
-        } else
-        if appState.readerDetailVisible, let selectedNoteTab {
-            HSplitView {
-                readerDocumentSurface
-                    .frame(minWidth: AppLayout.readerMinWidth)
-
-                ReaderDetailPaneView(
-                    item: selectedNoteTab,
-                    noteTabs: noteTabs,
-                    selectedKnowledgeObject: selectedKnowledgeObject
-                )
-                .frame(
-                    minWidth: AppLayout.contextPanelMinWidth,
-                    idealWidth: AppLayout.contextPanelIdealWidth,
-                    maxWidth: AppLayout.contextPanelMaxWidth
-                )
-            }
         } else {
             readerDocumentSurface
         }
@@ -266,18 +248,44 @@ private struct ReaderExpandedWorkItemView: View {
 
             AppDivider()
 
-            SelectionWorkItemContentView(item: item, knowledgeObject: selectedKnowledgeObject)
+            if item.kind == .documentNote {
+                ZStack {
+                    AppColor.appBackground
+                    SelectionWorkItemContentView(item: item, knowledgeObject: selectedKnowledgeObject)
+                }
+            } else {
+                SelectionWorkItemContentView(item: item, knowledgeObject: selectedKnowledgeObject)
+            }
         }
         .background(AppColor.panelBackground)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-private struct ReaderDetailPaneView: View {
+struct ReaderDetailPaneView: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.modelContext) private var modelContext
     let item: SelectionWorkItem
     let noteTabs: [SelectionWorkItem]
     let selectedKnowledgeObject: KnowledgeObject?
+
+    private var documentChatNote: ResearchNote? {
+        guard item.kind == .documentChat,
+              let relatedID = item.relatedID else {
+            return nil
+        }
+
+        return selectedKnowledgeObject?.notes.first(where: { $0.id == relatedID })
+    }
+
+    private var documentNote: ResearchNote? {
+        guard item.kind == .documentNote,
+              let relatedID = item.relatedID else {
+            return nil
+        }
+
+        return selectedKnowledgeObject?.notes.first(where: { $0.id == relatedID })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -297,9 +305,6 @@ private struct ReaderDetailPaneView: View {
                                         .font(AppText.caption)
                                         .lineLimit(1)
                                 }
-                                .padding(.horizontal, AppSpacing.small)
-                                .padding(.vertical, 7)
-                                .appPill(selected: tab.id == item.id)
                             }
                             .buttonStyle(.plain)
 
@@ -308,11 +313,14 @@ private struct ReaderDetailPaneView: View {
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
                             .help("Close tab")
                         }
+                        .padding(.horizontal, AppSpacing.small)
+                        .padding(.vertical, 7)
+                        .appPill(selected: tab.id == item.id)
                     }
 
                     Spacer(minLength: AppSpacing.small)
@@ -333,9 +341,236 @@ private struct ReaderDetailPaneView: View {
 
             AppDivider()
 
+            if let chatNote = documentChatNote,
+               let selectedKnowledgeObject {
+                HStack(spacing: AppSpacing.small) {
+                    detailActionButton("clock.arrow.circlepath", "History") {
+                        appState.requestDocumentChatUICommand(.toggleHistory(noteID: chatNote.id))
+                    }
+
+                    detailActionButton("plus.bubble", "New Chat") {
+                        DocumentChatCoordinator.startNewChat(
+                            for: selectedKnowledgeObject,
+                            modelContext: modelContext,
+                            appState: appState
+                        )
+                    }
+
+                    detailActionButton("arrow.clockwise", "Regenerate") {
+                        DocumentChatCoordinator.regenerateLastAnswer(
+                            note: chatNote,
+                            knowledgeObject: selectedKnowledgeObject,
+                            modelContext: modelContext,
+                            appState: appState
+                        )
+                    }
+
+                    detailActionButton("arrow.up.left.and.arrow.down.right", "Full Screen") {
+                        appState.expandSelectionWorkItem(item)
+                    }
+
+                    Spacer()
+
+                    detailActionButton("trash", "Delete", destructive: true) {
+                        DocumentChatCoordinator.deleteChat(
+                            chatNote,
+                            knowledgeObject: selectedKnowledgeObject,
+                            modelContext: modelContext,
+                            appState: appState
+                        )
+                    }
+                }
+                .padding(.horizontal, AppSpacing.medium)
+                .padding(.vertical, AppSpacing.small)
+
+                AppDivider()
+            }
+
+            if let documentNote {
+                HStack(spacing: AppSpacing.small) {
+                    detailActionButton("doc.on.doc", "Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(documentNote.markdown, forType: .string)
+                        appState.statusMessage = "Copied document note"
+                    }
+
+                    Menu {
+                        Button("Markdown") {
+                            DocumentNoteExportService.export(documentNote, format: .markdown, appState: appState)
+                        }
+                        Button("Plain Text") {
+                            DocumentNoteExportService.export(documentNote, format: .plainText, appState: appState)
+                        }
+                        Button("RTF") {
+                            DocumentNoteExportService.export(documentNote, format: .rtf, appState: appState)
+                        }
+                        Button("PDF") {
+                            DocumentNoteExportService.export(documentNote, format: .pdf, appState: appState)
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(width: 28, height: 28)
+                            .appPill()
+                    }
+                    .menuStyle(.borderlessButton)
+                    .help("Export document note")
+
+                    detailActionButton("arrow.up.left.and.arrow.down.right", "Full Screen") {
+                        appState.expandSelectionWorkItem(item)
+                    }
+
+                    Spacer()
+                }
+                .padding(.horizontal, AppSpacing.medium)
+                .padding(.vertical, AppSpacing.small)
+
+                AppDivider()
+            }
+
             SelectionWorkItemContentView(item: item, knowledgeObject: selectedKnowledgeObject)
         }
         .background(AppColor.panelBackground)
+    }
+
+    private func detailActionButton(
+        _ symbolName: String,
+        _ title: String,
+        destructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbolName)
+                .font(.system(size: 12, weight: .medium))
+                .frame(width: 28, height: 28)
+                .appPill()
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(destructive ? Color.red : .primary)
+        .help(title)
+    }
+}
+
+@MainActor
+private enum DocumentNoteExportService {
+    enum ExportFormat {
+        case markdown
+        case plainText
+        case rtf
+        case pdf
+
+        var title: String {
+            switch self {
+            case .markdown: "Markdown"
+            case .plainText: "Plain Text"
+            case .rtf: "RTF"
+            case .pdf: "PDF"
+            }
+        }
+
+        var fileExtension: String {
+            switch self {
+            case .markdown: "md"
+            case .plainText: "txt"
+            case .rtf: "rtf"
+            case .pdf: "pdf"
+            }
+        }
+    }
+
+    static func export(_ note: ResearchNote, format: ExportFormat, appState: AppState) {
+        do {
+            let panel = NSSavePanel()
+            panel.title = "Export \(format.title)"
+            panel.prompt = "Export"
+            panel.nameFieldStringValue = "\(safeFilename(note.title)).\(format.fileExtension)"
+
+            guard panel.runModal() == .OK, let destinationURL = panel.url else {
+                appState.statusMessage = "Export cancelled"
+                return
+            }
+
+            switch format {
+            case .markdown:
+                try note.markdown.write(to: destinationURL, atomically: true, encoding: .utf8)
+            case .plainText:
+                try DocumentNoteStorage.plainText(from: note).write(to: destinationURL, atomically: true, encoding: .utf8)
+            case .rtf:
+                try rtfData(for: note).write(to: destinationURL)
+            case .pdf:
+                try pdfData(for: note).write(to: destinationURL)
+            }
+
+            appState.statusMessage = "Exported \(note.title) as \(format.title)"
+        } catch {
+            appState.statusMessage = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private static func safeFilename(_ value: String) -> String {
+        let invalidCharacters = CharacterSet(charactersIn: "/\\?%*|\"<>:")
+        return value
+            .components(separatedBy: invalidCharacters)
+            .joined(separator: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func rtfData(for note: ResearchNote) throws -> Data {
+        let attributed = DocumentNoteStorage.attributedDocument(from: note)
+        guard let data = try? attributed.data(
+            from: NSRange(location: 0, length: attributed.length),
+            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+        ) else {
+            throw NSError(
+                domain: "Marginalia.DocumentNoteExport",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Could not build RTF export"]
+            )
+        }
+        return data
+    }
+
+    private static func pdfData(for note: ResearchNote) throws -> Data {
+        let attributed = DocumentNoteStorage.attributedDocument(from: note)
+        let pageWidth: CGFloat = 612
+        let minimumPageHeight: CGFloat = 792
+        let horizontalInset: CGFloat = 72
+        let verticalInset: CGFloat = 72
+        let contentWidth = pageWidth - (horizontalInset * 2)
+
+        let measuringStorage = NSTextStorage(attributedString: attributed)
+        let measuringLayoutManager = NSLayoutManager()
+        let measuringContainer = NSTextContainer(containerSize: NSSize(width: contentWidth, height: .greatestFiniteMagnitude))
+        measuringContainer.widthTracksTextView = false
+        measuringContainer.heightTracksTextView = false
+        measuringLayoutManager.addTextContainer(measuringContainer)
+        measuringStorage.addLayoutManager(measuringLayoutManager)
+        _ = measuringLayoutManager.glyphRange(for: measuringContainer)
+
+        let contentHeight = ceil(measuringLayoutManager.usedRect(for: measuringContainer).height) + 8
+        let pageHeight = max(minimumPageHeight, contentHeight + (verticalInset * 2))
+        let pageView = NSView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
+        pageView.wantsLayer = true
+        pageView.layer?.backgroundColor = NSColor.white.cgColor
+
+        let textStorage = NSTextStorage(attributedString: attributed)
+        let layoutManager = NSLayoutManager()
+        let textContainer = NSTextContainer(containerSize: NSSize(width: contentWidth, height: contentHeight + 16))
+        textContainer.widthTracksTextView = false
+        textContainer.heightTracksTextView = false
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+
+        let textView = NSTextView(frame: NSRect(x: horizontalInset, y: verticalInset, width: contentWidth, height: contentHeight), textContainer: textContainer)
+        textView.drawsBackground = false
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.textContainerInset = NSSize(width: 0, height: 0)
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textStorage?.setAttributedString(attributed)
+        pageView.addSubview(textView)
+
+        return pageView.dataWithPDF(inside: pageView.bounds)
     }
 }
 
