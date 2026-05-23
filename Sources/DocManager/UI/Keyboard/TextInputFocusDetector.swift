@@ -1,10 +1,19 @@
 import AppKit
 
 @MainActor
+protocol KeyboardInputModeAware: AnyObject {
+    var countsAsTextInput: Bool { get }
+}
+
+@MainActor
 enum TextInputFocusDetector {
     static var isTextInputActive: Bool {
-        guard let firstResponder = NSApp.keyWindow?.firstResponder else {
+        guard let firstResponder = AppKitResponderBridge.firstResponder else {
             return false
+        }
+
+        if let aware = firstResponder as? KeyboardInputModeAware {
+            return aware.countsAsTextInput
         }
 
         if firstResponder is NSTextView ||

@@ -17,6 +17,11 @@ let package = Package(
         .executableTarget(
             name: "Marginalia",
             path: "Sources/DocManager"
+        ),
+        .testTarget(
+            name: "MarginaliaTests",
+            dependencies: ["Marginalia"],
+            path: "Tests/MarginaliaTests"
         )
     ]
 )
