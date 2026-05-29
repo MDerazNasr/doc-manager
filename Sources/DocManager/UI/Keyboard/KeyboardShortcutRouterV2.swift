@@ -35,6 +35,10 @@ enum KeyboardShortcutRouterV2 {
             return handleRightPopupShortcut(event, appState: appState, knowledgeObjects: knowledgeObjects)
         }
 
+        if documentEditorOwnsKeys(event, appState: appState, knowledgeObjects: knowledgeObjects) {
+            return false
+        }
+
         if isTypingInZone(appState) {
             if event.keyCode == KeyboardKeyCode.escape {
                 appState.exitTypingContext()
@@ -380,6 +384,25 @@ enum KeyboardShortcutRouterV2 {
         case .none:
             return false
         }
+    }
+
+    private static func documentEditorOwnsKeys(
+        _ event: KeyboardEvent,
+        appState: AppState,
+        knowledgeObjects: [KnowledgeObject]
+    ) -> Bool {
+        guard appState.focusedZone == .right,
+              appState.rightZoneLayer == .content,
+              appState.rightDocumentLayer == .editor,
+              appState.selectedRightNoteTab?.kind == .documentNote else {
+            return false
+        }
+
+        if event.hasCommand, event.characters == "w" || event.characters == "t" {
+            return handleRightZoneShortcut(event, appState: appState, knowledgeObjects: knowledgeObjects)
+        }
+
+        return true
     }
 
     private static func isConfirmKey(_ event: KeyboardEvent) -> Bool {

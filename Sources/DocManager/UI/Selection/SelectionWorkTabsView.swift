@@ -89,11 +89,11 @@ struct SelectionWorkItemContentView: View {
             }
 
             if let note = note(for: item), note.sourceAnchor == NoteAnchorCodec.documentNoteAnchor {
-                DocumentNoteEditorView(
+                ObsidianDocumentNoteEditorV2(
                     note: note,
                     save: save,
-                    navigate: appState.navigateToPDFAnchor,
-                    presentation: appState.expandedSelectionWorkItemID == item.id ? .page : .pane
+                    presentation: appState.expandedSelectionWorkItemID == item.id ? .page : .pane,
+                    focusRequestID: appState.documentNoteFocusRequestID
                 )
             } else if let note = note(for: item),
                       NoteAnchorCodec.isDocumentChatAnchor(note.sourceAnchor),
@@ -212,6 +212,7 @@ private struct DocumentChatTabView: View {
     @State private var historyVisible = false
     @State private var expandedRetrievedContextMessageIDs: Set<Int> = []
     @State private var composerAttachments: [DocumentChatAttachment] = []
+    @State private var composerFocusRequestID = 0
 
     private var messages: [DocumentChatMessage] {
         DocumentChatTranscript.messages(from: note.markdown)
@@ -354,7 +355,11 @@ private struct DocumentChatTabView: View {
                             .padding(.vertical, 8)
                     }
 
-                    ChatComposerTextView(text: $draft)
+                    ChatComposerTextView(
+                        text: $draft,
+                        focusRequestID: composerFocusRequestID,
+                        onFocusChanged: handleComposerFocusChanged
+                    )
                         .frame(minHeight: 76, maxHeight: 132)
                 }
 
@@ -856,6 +861,22 @@ private struct DocumentChatTabView: View {
                 return
             }
             historyVisible.toggle()
+        case .focusComposer(let noteID):
+            guard noteID == note.id else {
+                return
+            }
+            historyVisible = false
+            composerFocusRequestID += 1
+        }
+    }
+
+    private func handleComposerFocusChanged(_ focused: Bool) {
+        if focused {
+            appState.focusedZone = .right
+            appState.rightZoneLayer = .content
+            appState.zoneTypingContext = .documentChatComposer
+        } else if appState.zoneTypingContext == .documentChatComposer {
+            appState.zoneTypingContext = nil
         }
     }
 
@@ -1036,7 +1057,7 @@ private struct DocumentChatTabView: View {
             appState.selectedSelectionWorkItemID = tab.id
             appState.readerDetailVisible = true
             appState.rightZoneSection = nil
-            appState.focusedZone = .right
+            appState.focusZone(.right)
             appState.statusMessage = "Opened \(tab.title)"
             return
         }
@@ -1050,7 +1071,7 @@ private struct DocumentChatTabView: View {
         appState.selectedSelectionWorkItemID = tab.id
         appState.readerDetailVisible = true
         appState.rightZoneSection = nil
-        appState.focusedZone = .right
+        appState.focusZone(.right)
         appState.statusMessage = "Opened \(tab.title)"
     }
 
@@ -1156,9 +1177,11 @@ private enum DocumentChatSlashCommand: String, CaseIterable, Identifiable {
 
 private struct ChatComposerTextView: NSViewRepresentable {
     @Binding var text: String
+    let focusRequestID: Int
+    let onFocusChanged: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text)
+        Coordinator(text: $text, onFocusChanged: onFocusChanged)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -1196,20 +1219,29 @@ private struct ChatComposerTextView: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = scrollView.documentView as? NSTextView,
-              textView.string != text else {
+        guard let textView = scrollView.documentView as? NSTextView else {
             return
         }
 
-        textView.string = text
+        if textView.string != text {
+            textView.string = text
+        }
+
+        if context.coordinator.lastFocusRequestID != focusRequestID {
+            context.coordinator.lastFocusRequestID = focusRequestID
+            textView.window?.makeFirstResponder(textView)
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         @Binding var text: String
+        let onFocusChanged: (Bool) -> Void
         weak var textView: NSTextView?
+        var lastFocusRequestID = 0
 
-        init(text: Binding<String>) {
+        init(text: Binding<String>, onFocusChanged: @escaping (Bool) -> Void) {
             _text = text
+            self.onFocusChanged = onFocusChanged
         }
 
         func textDidChange(_ notification: Notification) {
@@ -1221,6 +1253,14 @@ private struct ChatComposerTextView: NSViewRepresentable {
             if updated != text {
                 text = updated
             }
+        }
+
+        func textDidBeginEditing(_ notification: Notification) {
+            onFocusChanged(true)
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            onFocusChanged(false)
         }
     }
 }

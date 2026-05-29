@@ -62,4 +62,24 @@ final class KeyboardShortcutRouterV2Tests: XCTestCase {
 
         XCTAssertFalse(KeyboardShortcutRouterV2.handle(.test("h", keyCode: KeyboardKeyCode.h), appState: appState, knowledgeObjects: []))
     }
+
+    func testDocumentEditorOwnsHJKLInNormalMode() {
+        let appState = AppState()
+        let item = SelectionWorkItem(
+            kind: .documentNote,
+            title: "Doc",
+            body: "",
+            sourceAnchor: NoteAnchorCodec.documentNoteAnchor,
+            markerNumber: 1
+        )
+        appState.selectionWorkItems = [item]
+        appState.selectedSelectionWorkItemID = item.id
+        appState.focusedZone = .right
+        appState.rightZoneLayer = .content
+        appState.rightDocumentLayer = .editor
+        appState.documentEditorMode = .normal
+
+        XCTAssertFalse(KeyboardShortcutRouterV2.handle(.test("h", keyCode: KeyboardKeyCode.h), appState: appState, knowledgeObjects: []))
+        XCTAssertFalse(KeyboardShortcutRouterV2.handle(.test("j", keyCode: KeyboardKeyCode.j), appState: appState, knowledgeObjects: []))
+    }
 }

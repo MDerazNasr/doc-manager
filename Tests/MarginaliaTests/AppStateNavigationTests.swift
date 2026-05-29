@@ -76,4 +76,25 @@ final class AppStateNavigationTests: XCTestCase {
         XCTAssertEqual(appState.rightDocumentLayer, .toolbar)
         XCTAssertNil(appState.zoneTypingContext)
     }
+
+    func testMoveRightZoneVerticalEntersDocumentEditor() {
+        let appState = AppState()
+        let item = SelectionWorkItem(
+            kind: .documentNote,
+            title: "Doc",
+            body: "",
+            sourceAnchor: NoteAnchorCodec.documentNoteAnchor,
+            markerNumber: 1
+        )
+        appState.selectionWorkItems = [item]
+        appState.selectedSelectionWorkItemID = item.id
+        appState.focusedZone = .right
+        appState.rightZoneLayer = .content
+        appState.rightDocumentLayer = .toolbar
+
+        appState.moveRightZoneVertical(1, knowledgeObjects: [])
+
+        XCTAssertEqual(appState.rightDocumentLayer, .editor)
+        XCTAssertEqual(appState.documentNoteFocusMode, .normal)
+    }
 }
