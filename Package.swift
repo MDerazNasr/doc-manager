@@ -16,7 +16,10 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Marginalia",
-            path: "Sources/DocManager"
+            path: "Sources/DocManager",
+            resources: [
+                .process("UI/Notes/ObsidianEditorV2/Resources")
+            ]
         ),
         .testTarget(
             name: "MarginaliaTests",

@@ -34,7 +34,10 @@ struct ObsidianDocumentNoteWebViewV2: NSViewRepresentable {
         webView.setValue(false, forKey: "drawsBackground")
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
-        webView.loadHTMLString(ObsidianDocumentNoteEditorHTMLV2.makeDocument(initialText: text), baseURL: nil)
+        webView.loadHTMLString(
+            ObsidianDocumentNoteEditorHTMLV2.makeDocument(initialText: text),
+            baseURL: Bundle.module.resourceURL
+        )
         return webView
     }
 

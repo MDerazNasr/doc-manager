@@ -9,6 +9,7 @@ enum ObsidianDocumentNoteEditorHTMLV2 {
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <link rel="stylesheet" href="codemirror.min.css" />
           <style>
             :root {
               color-scheme: light dark;
@@ -90,13 +91,11 @@ enum ObsidianDocumentNoteEditorHTMLV2 {
         </head>
         <body>
           <div id="editor"></div>
-          <script type="module">
-            import {EditorState} from "https://esm.sh/@codemirror/state@6.4.1";
-            import {EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection, highlightActiveLineGutter} from "https://esm.sh/@codemirror/view@6.27.0";
-            import {defaultHighlightStyle, syntaxHighlighting, indentOnInput, bracketMatching} from "https://esm.sh/@codemirror/language@6.11.0";
-            import {history, defaultKeymap, historyKeymap, indentWithTab, undo, redo} from "https://esm.sh/@codemirror/commands@6.8.0";
-            import {markdown} from "https://esm.sh/@codemirror/lang-markdown@6.3.0";
-            import {vim, Vim, getCM} from "https://esm.sh/@replit/codemirror-vim@6.2.1";
+          <script src="codemirror.min.js"></script>
+          <script src="markdown.min.js"></script>
+          <script src="searchcursor.min.js"></script>
+          <script src="vim.min.js"></script>
+          <script>
 
             const bridge = (type, payload = {}) => {
               window.webkit?.messageHandlers?.editorBridge?.postMessage({type, ...payload});
@@ -104,45 +103,23 @@ enum ObsidianDocumentNoteEditorHTMLV2 {
 
             let suppress = false;
             const searchState = {query: ""};
-
-            const state = EditorState.create({
-              doc: \(initial),
-              extensions: [
-                lineNumbers(),
-                highlightActiveLineGutter(),
-                drawSelection(),
-                history(),
-                indentOnInput(),
-                bracketMatching(),
-                highlightActiveLine(),
-                syntaxHighlighting(defaultHighlightStyle, {fallback: true}),
-                markdown(),
-                vim(),
-                EditorView.lineWrapping,
-                keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-                EditorView.updateListener.of((update) => {
-                  if (update.docChanged && !suppress) {
-                    bridge("change", {text: update.state.doc.toString()});
-                  }
-                  if (update.docChanged || update.selectionSet) {
-                    updateCursor(update.view);
-                  }
-                  if (update.focusChanged) {
-                    bridge(update.view.hasFocus ? "focus" : "blur");
-                  }
-                })
-              ]
+            const editorHost = document.getElementById("editor");
+            const cm = CodeMirror(editorHost, {
+              value: \(initial),
+              mode: "markdown",
+              lineNumbers: true,
+              lineWrapping: true,
+              keyMap: "vim",
+              theme: "default",
+              indentUnit: 2,
+              smartIndent: true,
+              autofocus: false,
+              matchBrackets: true
             });
-
-            const view = new EditorView({
-              state,
-              parent: document.getElementById("editor")
-            });
-            const cm = getCM(view);
 
             function currentMode() {
-              if (cm?.state?.vim?.insertMode) return "insert";
-              if (cm?.state?.vim?.visualMode) return "visual";
+              if (cm.state.vim?.insertMode) return "insert";
+              if (cm.state.vim?.visualMode) return "visual";
               return "normal";
             }
 
@@ -151,48 +128,46 @@ enum ObsidianDocumentNoteEditorHTMLV2 {
               bridge("mode", {mode: currentMode()});
             }
 
-            function updateCursor(view) {
-              const pos = view.state.selection.main.head;
-              const line = view.state.doc.lineAt(pos);
-              bridge("cursor", {line: line.number, column: pos - line.from + 1});
+            function updateCursor() {
+              const cursor = cm.getCursor();
+              bridge("cursor", {line: cursor.line + 1, column: cursor.ch + 1});
             }
 
             function selectedRange() {
-              const sel = view.state.selection.main;
-              return {from: sel.from, to: sel.to, empty: sel.empty};
-            }
-
-            function setSelection(from, to) {
-              view.dispatch({selection: {anchor: from, head: to}});
-            }
-
-            function replaceRange(from, to, insert) {
-              view.dispatch({changes: {from, to, insert}});
+              const from = cm.indexFromPos(cm.getCursor("from"));
+              const to = cm.indexFromPos(cm.getCursor("to"));
+              return {from, to, empty: from === to};
             }
 
             function replaceSelectionWith(before, after, placeholder = "") {
               const sel = selectedRange();
-              const content = sel.empty ? placeholder : view.state.sliceDoc(sel.from, sel.to);
-              replaceRange(sel.from, sel.to, before + content + after);
+              const content = sel.empty ? placeholder : cm.getSelection();
+              cm.replaceSelection(before + content + after, "around");
               if (sel.empty && placeholder.length > 0) {
-                setSelection(sel.from + before.length, sel.from + before.length + placeholder.length);
+                const cursor = cm.getCursor();
+                cm.setSelection(
+                  {line: cursor.line, ch: cursor.ch - after.length - placeholder.length},
+                  {line: cursor.line, ch: cursor.ch - after.length}
+                );
               }
             }
 
             function lineRangeForSelection() {
-              const sel = selectedRange();
-              const fromLine = view.state.doc.lineAt(sel.from);
-              const toLine = view.state.doc.lineAt(sel.to);
-              return {fromLine, toLine, from: fromLine.from, to: toLine.to};
+              const from = cm.getCursor("from");
+              const to = cm.getCursor("to");
+              return {fromLine: from.line, toLine: to.line};
             }
 
             function transformSelectedLines(transform) {
               const range = lineRangeForSelection();
               const lines = [];
-              for (let number = range.fromLine.number; number <= range.toLine.number; number++) {
-                lines.push(view.state.doc.line(number).text);
+              for (let number = range.fromLine; number <= range.toLine; number++) {
+                lines.push(cm.getLine(number));
               }
-              replaceRange(range.from, range.to, transform(lines).join("\\n"));
+              const replacement = transform(lines).join("\\n");
+              const fromPos = {line: range.fromLine, ch: 0};
+              const toPos = {line: range.toLine, ch: cm.getLine(range.toLine).length};
+              cm.replaceRange(replacement, fromPos, toPos);
             }
 
             function setHeading(style) {
@@ -220,8 +195,8 @@ enum ObsidianDocumentNoteEditorHTMLV2 {
             }
 
             function clearFormatting() {
-              const sel = selectedRange();
-              const source = sel.empty ? view.state.doc.lineAt(sel.from).text : view.state.sliceDoc(sel.from, sel.to);
+              const selection = cm.somethingSelected();
+              const source = selection ? cm.getSelection() : cm.getLine(cm.getCursor().line);
               const cleaned = source
                 .replace(/\\*\\*(.*?)\\*\\*/g, "$1")
                 .replace(/\\*(.*?)\\*/g, "$1")
@@ -229,45 +204,41 @@ enum ObsidianDocumentNoteEditorHTMLV2 {
                 .replace(/<div[^>]*>(.*?)<\\/div>/g, "$1")
                 .replace(/\\[(.*?)\\]\\((.*?)\\)/g, "$1")
                 .replace(/^([-*]\\s|\\d+\\.\\s|\\[ \\]\\s)/gm, "");
-              if (sel.empty) {
-                const line = view.state.doc.lineAt(sel.from);
-                replaceRange(line.from, line.to, cleaned);
+              if (!selection) {
+                const line = cm.getCursor().line;
+                cm.replaceRange(cleaned, {line, ch: 0}, {line, ch: cm.getLine(line).length});
               } else {
-                replaceRange(sel.from, sel.to, cleaned);
+                cm.replaceSelection(cleaned);
               }
             }
 
             function insertLink() {
-              const sel = selectedRange();
-              const selectedText = sel.empty ? "link text" : view.state.sliceDoc(sel.from, sel.to);
+              const selectedText = cm.somethingSelected() ? cm.getSelection() : "link text";
               const url = window.prompt("Link URL", "https://");
               if (!url) return;
-              replaceRange(sel.from, sel.to, `[${selectedText}](${url})`);
+              cm.replaceSelection(`[${selectedText}](${url})`, "around");
             }
 
             function findNext() {
               const query = window.prompt("Find", searchState.query || "");
               if (!query) return;
               searchState.query = query;
-              const doc = view.state.doc.toString().toLowerCase();
-              const start = view.state.selection.main.to;
-              let index = doc.indexOf(query.toLowerCase(), start);
-              if (index === -1) index = doc.indexOf(query.toLowerCase(), 0);
-              if (index === -1) return;
-              setSelection(index, index + query.length);
-              view.focus();
+              const cursor = cm.getSearchCursor(query, cm.getCursor());
+              if (cursor.findNext() || cursor.findNext()) {
+                cm.setSelection(cursor.from(), cursor.to());
+                cm.focus();
+              }
             }
 
             function alignBlock(value) {
-              const sel = selectedRange();
-              const content = sel.empty ? view.state.doc.lineAt(sel.from).text : view.state.sliceDoc(sel.from, sel.to);
-              replaceRange(sel.from, sel.to, `<div align="${value}">${content}</div>`);
+              const content = cm.somethingSelected() ? cm.getSelection() : cm.getLine(cm.getCursor().line);
+              cm.replaceSelection(`<div align="${value}">${content}</div>`, "around");
             }
 
             function runCommand(name, payload = {}) {
               switch (name) {
-                case "undo": undo(view); break;
-                case "redo": redo(view); break;
+                case "undo": cm.undo(); break;
+                case "redo": cm.redo(); break;
                 case "find": findNext(); break;
                 case "bold": replaceSelectionWith("**", "**", "bold"); break;
                 case "italic": replaceSelectionWith("*", "*", "italic"); break;
@@ -282,41 +253,49 @@ enum ObsidianDocumentNoteEditorHTMLV2 {
                 case "clearFormatting": clearFormatting(); break;
                 case "align": alignBlock(payload.value || "left"); break;
               }
-              updateCursor(view);
+              updateCursor();
               notifyMode();
             }
 
             function focusEditor(mode = "normal") {
-              view.focus();
-              if (!cm) return;
+              cm.focus();
               if (mode === "insert") {
                 if (currentMode() !== "insert") {
-                  Vim.handleKey(cm, "i");
+                  CodeMirror.Vim.handleKey(cm, "i");
                 }
               } else if (currentMode() === "insert") {
-                Vim.exitInsertMode(cm);
+                CodeMirror.Vim.exitInsertMode(cm);
               }
               notifyMode();
             }
 
-            if (cm) {
-              cm.on("vim-mode-change", () => notifyMode());
-            }
+            cm.on("vim-mode-change", () => notifyMode());
+            cm.on("cursorActivity", () => updateCursor());
+            cm.on("changes", () => {
+              if (!suppress) {
+                bridge("change", {text: cm.getValue()});
+              }
+              updateCursor();
+            });
+            cm.on("focus", () => bridge("focus"));
+            cm.on("blur", () => bridge("blur"));
 
-            updateCursor(view);
+            updateCursor();
             notifyMode();
             bridge("ready");
 
             window.marginaliaSetText = (text) => {
-              if (view.state.doc.toString() === text) return;
+              if (cm.getValue() === text) return;
               suppress = true;
-              view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: text}});
+              const cursor = cm.getCursor();
+              cm.setValue(text);
+              cm.setCursor(cursor);
               suppress = false;
-              updateCursor(view);
+              updateCursor();
             };
 
             window.marginaliaFocusEditor = (mode = "normal") => focusEditor(mode);
-            window.marginaliaSetZoom = (scale) => { view.dom.style.zoom = scale; };
+            window.marginaliaSetZoom = (scale) => { editorHost.style.zoom = scale; };
             window.marginaliaSetEditorFont = (family, size) => {
               if (family) document.documentElement.style.setProperty("--editor-font-family", family);
               if (size) document.documentElement.style.setProperty("--editor-font-size", `${size}px`);
